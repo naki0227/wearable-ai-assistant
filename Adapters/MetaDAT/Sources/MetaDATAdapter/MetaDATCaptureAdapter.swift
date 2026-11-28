@@ -101,19 +101,23 @@ public final class MetaDATCaptureAdapter: CaptureAdapter, @unchecked Sendable {
       for await state in session.stateStream() {
         guard let self else { return }
         if state == .stopped {
-          self.lock.lock()
-          let wasStreaming = self.streaming
-          self.streaming = false
-          self.connected = false
-          self.lock.unlock()
-          if wasStreaming {
-            self.emit(.streamingStopped)
-          }
-          self.emit(.disconnected(reason: "sessionStopped"))
+          self.handleSessionStopped()
         }
       }
     }
     emit(.connected(deviceName: "Ray-Ban Meta"))
+  }
+
+  private func handleSessionStopped() {
+    lock.lock()
+    let wasStreaming = streaming
+    streaming = false
+    connected = false
+    lock.unlock()
+    if wasStreaming {
+      emit(.streamingStopped)
+    }
+    emit(.disconnected(reason: "sessionStopped"))
   }
 
   public func disconnect() {
@@ -276,6 +280,7 @@ public final class MetaDATCaptureAdapter: CaptureAdapter, @unchecked Sendable {
     case .photoCaptureFailed: return "photoCaptureFailed"
     case .permissionDenied: return "permissionDenied"
     case .internalError: return "internalError"
+    default: return "streamError"
     }
   }
 
