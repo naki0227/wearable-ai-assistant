@@ -1,0 +1,33 @@
+# TODO — Wearable LifeLog
+
+状態の凡例: 未着手 / 進行中 / 完了 / 保留 / 要確認
+計画の正本は `docs/development-plan.md`（第11節 PR 計画）。
+
+## PR 計画
+
+- [進行中] PR 01: リポジトリ初期整備、Vault bootstrap、AGENTS、CI、最小 SwiftPM パッケージ、初期 docs / ADR
+  - [完了] Vault bootstrap 導入と `--check` 通過（2026-11-28）
+  - [進行中] README / AGENTS / TODO / docs / ADR / CI / Package.swift
+  - [未着手] CI 初回成功の確認
+  - [未着手] swift-format lint の必須化（整形ベースライン確定後）
+  - [保留] Xcode アプリプロジェクト作成（ローカル Xcode 環境が必要。ADR-006）
+  - [要確認] main のブランチ保護（必須チェック・force push 防止）。アカウント権限制約があれば報告する
+- [未着手] PR 02: Domain / UseCase、Session / Segment、ローカル永続化、Fake、復旧
+- [未着手] PR 03: iPhone 音声 / カメラ、ファイル入力、区間 writer、履歴 / 記録 UI
+- [未着手] PR 04: Meta DAT adapter、公式 Mock Device Kit、接続 / 入力 / ストリーム
+- [未着手] PR 05: Speech / Vision / Foundation Models、要約、TTS、ローカル検索
+- [未着手] PR 06: Google 認証、Drive 同期、再開・重複排除、同期 UI
+- [未着手] PR 07: 日次出力、承認画面、定期実行プロンプト、Vault 候補生成 / 手動差分
+- [未着手] PR 08: 実機前の E2E、性能 / アクセシビリティ / セキュリティ、docs 整備
+- [未着手] PR 09: Ray-Ban 実機到着後の検証と修正（`docs/hardware-validation.md`）
+
+## ハードウェア待ち
+
+- [保留] Ray-Ban Meta Wayfarer Gen 2 到着（注文 1115743366、入荷次第出荷・次回入荷未定）
+- [保留] 到着後: Developer Mode 有効化、Meta AI アプリ登録、SDK registration を実機マトリクスの順で実施
+
+## 人が行う設定（未実施）
+
+- [未着手] Apple Developer 署名 / Bundle ID の確定
+- [未着手] Google Cloud OAuth クライアント作成・Drive API 有効化
+- [未着手] Meta Wearables Developer Center でのプロジェクト登録
