@@ -212,11 +212,19 @@ public struct DriveUploadClient: Sendable {
       } catch {
         // 通信エラー: 応答が無いため、サーバがどこまで受けたか照会してから
         // 再試行する（届いているのに送り直すと位置がずれる）。
-        if error is CancellationError { throw error }
+        if Self.isCancellation(error) { throw error }
         switch try await queryServerOffset(sessionURI: sessionURI, total: total) {
         case .completed(let fileID):
           return fileID
         case .offset(let serverOffset):
+          if serverOffset > offset {
+            // データは届いていた（応答だけが失われた）。前進した場合は
+            // 308 経路と揃えて試行回数をリセットし、待たずに続ける。
+            offset = serverOffset
+            attempt = 0
+            consecutiveStalls = 0
+            continue
+          }
           offset = serverOffset
         }
         attempt += 1
@@ -352,6 +360,14 @@ public struct DriveUploadClient: Sendable {
     return lastByte + 1
   }
 
+  /// キャンセルの判定。URLSession 実装では URLError(.cancelled) で届くため、
+  /// CancellationError だけでなくそちらも見る。
+  private static func isCancellation(_ error: Error) -> Bool {
+    if error is CancellationError || Task.isCancelled { return true }
+    if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+    return false
+  }
+
   /// 403 のうちレート制限（rateLimitExceeded 等）は再試行対象として扱う。
   private func isRateLimitResponse(_ response: HTTPResponse) -> Bool {
     guard response.statusCode == 403 else { return false }
@@ -376,7 +392,7 @@ public struct DriveUploadClient: Sendable {
       } catch {
         // 通信エラー（タイムアウト・接続断）も再試行対象にする。
         // モバイルでは最もよく起きる失敗で、応答ステータスでは表れない。
-        if error is CancellationError { throw error }
+        if Self.isCancellation(error) { throw error }
         attempt += 1
         guard retryPolicy.canRetry(completedAttempts: attempt) else {
           throw error

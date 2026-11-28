@@ -6,6 +6,14 @@ import LifeLogUseCases
 /// 認識器が使えない・権限がない等、待っても直らない失敗に使う。
 public protocol NonRetryableError: Error {}
 
+/// 音声認識の決定的な失敗。App 側の Speech アダプタが投げる。
+/// 利用者の対処がケースごとに違うため、errorCode でも区別する。
+public enum SpeechTranscriptionError: Error, NonRetryableError, Sendable {
+  case recognizerUnavailable
+  case onDeviceRecognitionUnavailable
+  case audioFormatUnavailable
+}
+
 /// 文字起こしの境界。実装は Speech フレームワーク（App 側）や Fake（テスト）。
 /// 実装はどのスレッドから呼ばれても安全でなければならない。
 public protocol Transcribing: Sendable {
@@ -195,6 +203,16 @@ public final class ProcessingPipeline: @unchecked Sendable {
   /// 永続化しても原因を区別できる安定したコードにする。
   /// CaptureError.streamFailed は理由まで含める。
   private static func errorCode(for error: Error) -> String {
+    if let speechError = error as? SpeechTranscriptionError {
+      switch speechError {
+      case .recognizerUnavailable:
+        return "speechRecognizerUnavailable"
+      case .onDeviceRecognitionUnavailable:
+        return "onDeviceRecognitionUnavailable"
+      case .audioFormatUnavailable:
+        return "audioFormatUnavailable"
+      }
+    }
     if let captureError = error as? CaptureError {
       switch captureError {
       case .streamFailed(let reason):

@@ -420,6 +420,7 @@ private struct ThrowingTransport: HTTPTransport {
   var responses: [Result<HTTPResponse, Error>]
   final class Counter: @unchecked Sendable {
     var count = 0
+    var requests: [HTTPRequest] = []
   }
   var counter = Counter()
 
@@ -428,6 +429,7 @@ private struct ThrowingTransport: HTTPTransport {
   func send(_ request: HTTPRequest) async throws -> HTTPResponse {
     let index = min(counter.count, responses.count - 1)
     counter.count += 1
+    counter.requests.append(request)
     return try responses[index].get()
   }
 }
@@ -473,6 +475,9 @@ extension DriveUploadTests {
     )
     XCTAssertEqual(id, "file-net2")
     XCTAssertEqual(transport.counter.count, 5)
+    // 照会で分かったサーバ位置（4）から再開していること
+    XCTAssertEqual(
+      transport.counter.requests[4].headers["Content-Range"], "bytes 4-7/10")
   }
 
   func testChunkSizeValidation() {

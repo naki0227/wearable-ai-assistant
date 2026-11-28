@@ -90,12 +90,8 @@ private final class AsyncSemaphore: @unchecked Sendable {
   }
 }
 
-/// 音声認識アダプタ固有のエラー。待っても直らない失敗は NonRetryableError に
-/// して、パイプラインが無駄な再試行をしないようにする。
-enum SpeechTranscriptionError: Error, NonRetryableError {
-  case recognizerUnavailable
-  case onDeviceRecognitionUnavailable
-}
+/// 音声認識の決定的な失敗は Infrastructure の SpeechTranscriptionError
+/// （NonRetryableError）で表し、パイプラインが無駄な再試行をしないようにする。
 
 /// SFSpeechRecognizer による文字起こしアダプタ（コンパイル検証済み・実機未検証）。
 ///
@@ -143,6 +139,8 @@ final class SpeechTranscriberAdapter: Transcribing {
       }
       group.addTask {
         try await Task.sleep(nanoseconds: self.timeoutSeconds * 1_000_000_000)
+        // タイムアウトは一時的な負荷でも起こるため、意図的に再試行可能のままにする
+        // （上限は RetryPolicy が決める）。
         throw CaptureError.streamFailed(reason: "speechTimeout")
       }
       do {
@@ -197,7 +195,7 @@ final class SpeechTranscriberAdapter: Transcribing {
         interleaved: true
       )
     else {
-      throw CaptureError.streamFailed(reason: "audioFormatUnavailable")
+      throw SpeechTranscriptionError.audioFormatUnavailable
     }
     let file = try AVAudioFile(forWriting: url, settings: format.settings)
     let bytesPerFrame = MemoryLayout<Int16>.size * Int(channels)
@@ -205,7 +203,7 @@ final class SpeechTranscriberAdapter: Transcribing {
     guard frameCount > 0,
       let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount)
     else {
-      throw CaptureError.streamFailed(reason: "audioBufferUnavailable")
+      throw SpeechTranscriptionError.audioFormatUnavailable
     }
     buffer.frameLength = frameCount
     if let channelData = buffer.int16ChannelData {
