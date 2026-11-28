@@ -52,6 +52,8 @@ public enum DriveUploadError: Error, Equatable, Sendable {
   case sessionExpired
   /// 一意キーに対して既存ファイルが複数ある（重複作成が起きている）。
   case duplicateEntries(Int)
+  /// アップロード中に中身（ファイル）のサイズが変わった、または読めなかった。
+  case sourceChanged
 }
 
 /// Google Drive resumable upload のクライアント（計画書 第7節）。
@@ -100,11 +102,13 @@ public struct DriveUploadClient: Sendable {
   /// 既に同じ artifactID のファイルが存在すれば、それを返して再作成しない。
   /// 外部送信ゲート（ポリシーの許可 AND セッションの共有承認）を通らない限り
   /// 送信しない。ゲートはこの入口に組み込み、呼び出し側の任意チェックに依存しない。
+  ///
+  /// 中身は source から必要な範囲だけを読む（ファイルを丸ごとメモリに載せない）。
   public func uploadFile(
     name: String,
     parentID: String?,
     mimeType: String,
-    data: Data,
+    source: any UploadSource,
     artifactID: UUID,
     policy: PermissionPolicy,
     sharingApproved: Bool
@@ -117,10 +121,31 @@ public struct DriveUploadClient: Sendable {
       name: name,
       parentID: parentID,
       mimeType: mimeType,
-      totalBytes: data.count,
+      totalBytes: source.byteCount,
       artifactID: artifactID
     )
-    return try await uploadChunks(sessionURI: sessionURI, data: data)
+    return try await uploadChunks(sessionURI: sessionURI, source: source)
+  }
+
+  /// メモリ上のデータを送る入口（manifest などの小さな中身とテスト用）。
+  public func uploadFile(
+    name: String,
+    parentID: String?,
+    mimeType: String,
+    data: Data,
+    artifactID: UUID,
+    policy: PermissionPolicy,
+    sharingApproved: Bool
+  ) async throws -> String {
+    try await uploadFile(
+      name: name,
+      parentID: parentID,
+      mimeType: mimeType,
+      source: DataUploadSource(data),
+      artifactID: artifactID,
+      policy: policy,
+      sharingApproved: sharingApproved
+    )
   }
 
   /// appProperties の一意キーで既存ファイルを照合する（ゴミ箱内は対象外）。
@@ -187,14 +212,14 @@ public struct DriveUploadClient: Sendable {
     return location
   }
 
-  private func uploadChunks(sessionURI: String, data: Data) async throws -> String {
-    let total = data.count
+  private func uploadChunks(sessionURI: String, source: any UploadSource) async throws -> String {
+    let total = source.byteCount
     var offset = 0
     var attempt = 0
     var consecutiveStalls = 0
     while true {
       let end = min(offset + chunkSize, total)
-      let chunk = total == 0 ? Data() : data.subdata(in: offset..<end)
+      let chunk = total == 0 ? Data() : try source.read(offset: offset, length: end - offset)
       let range = total == 0 ? "bytes */0" : "bytes \(offset)-\(end - 1)/\(total)"
       let response: HTTPResponse
       do {
