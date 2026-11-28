@@ -55,3 +55,23 @@ jobs:
             -scheme WearableLifeLog \
             -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO
+
+  dat-build:
+    # Meta DAT 実アダプタ（Adapters/MetaDAT）は SDK 1.1.0 が要求する
+    # Xcode 26 系でのみビルドする。ブランチ保護の必須チェックには入れない。
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain versions
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Build MetaDAT adapter package for iOS Simulator (no signing)
+        working-directory: Adapters/MetaDAT
+        run: |
+          xcodebuild build \
+            -scheme MetaDATAdapter \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO
