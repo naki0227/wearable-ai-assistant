@@ -13,7 +13,7 @@
   - [未着手] swift-format lint の必須化（整形ベースライン確定後）
   - [保留] Xcode アプリプロジェクト作成（ローカル Xcode 環境が必要。ADR-006）
 - [完了] PR 02: Domain / UseCase、Session / Segment、ローカル永続化、Fake、復旧（PR #2 マージ済み、CI 成功）
-- [進行中] PR 03: iPhone 音声 / カメラ、ファイル入力、区間 writer、履歴 / 記録 UI（XcodeGen でプロジェクトを CI 生成する基盤を導入。収録と UI は順次）
+- [進行中] PR 03: iPhone 音声 / カメラ、ファイル入力、区間 writer、履歴 / 記録 UI（区間 writer・記録協調役・記録 UI・iPhone 音声アダプタを実装。カメラ映像とファイル入力、履歴画面は後続）
 - [進行中] PR 04: Meta DAT adapter、公式 Mock Device Kit、接続 / 入力 / ストリーム（SDK 1.1.0 調査完了、CaptureAdapter 境界と Fake を実装。実アダプタと公式 Mock は Xcode プロジェクト作成後）
 - [未着手] PR 05: Speech / Vision / Foundation Models、要約、TTS、ローカル検索
 - [進行中] PR 06: Google 認証、Drive 同期、再開・重複排除、同期 UI（resumable upload と Mock HTTP 異常系は PR #3 でマージ済み・CI 成功。OAuth と実同期はアカウント設定待ち）
