@@ -95,3 +95,29 @@ final class CaptureAdapterTests: XCTestCase {
     }
   }
 }
+
+extension CaptureAdapterTests {
+  func testConcurrentEmitsAndReadsAreConsistent() throws {
+    let adapter = FakeCaptureAdapter()
+    let collectLock = NSLock()
+    var sequences: [Int] = []
+    adapter.addEventHandler { event in
+      if case .frameReceived(let sequence, _) = event {
+        collectLock.lock()
+        sequences.append(sequence)
+        collectLock.unlock()
+      }
+    }
+    try adapter.connect()
+    try adapter.startStreaming()
+    DispatchQueue.concurrentPerform(iterations: 500) { _ in
+      adapter.emitFrameData(Data([1]))
+      _ = adapter.isStreaming
+      _ = adapter.isConnected
+    }
+    XCTAssertEqual(sequences.count, 500)
+    XCTAssertEqual(Set(sequences), Set(1...500))
+    adapter.stopStreaming()
+    adapter.disconnect()
+  }
+}

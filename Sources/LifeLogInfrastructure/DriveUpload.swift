@@ -41,11 +41,17 @@ public protocol HTTPTransport {
 public enum DriveUploadError: Error, Equatable, Sendable {
   /// 401: 認証の更新が必要。再試行しない。
   case unauthorized
-  /// 403: 権限の再確認が必要。再試行しない。
+  /// 403: 権限の再確認が必要。再試行しない（レート制限の 403 は除く）。
   case forbidden
   case httpStatus(Int)
   case missingSessionURI
   case invalidResponse
+  /// 308 が続くのにサーバ提示オフセットが前進しない。
+  case noProgress
+  /// アップロードセッションの期限切れ（404）。セッションを作り直す必要がある。
+  case sessionExpired
+  /// 一意キーに対して既存ファイルが複数ある（重複作成が起きている）。
+  case duplicateEntries(Int)
 }
 
 /// Google Drive resumable upload のクライアント（計画書 第7節）。
@@ -62,7 +68,10 @@ public struct DriveUploadClient {
     transport: HTTPTransport,
     retryPolicy: RetryPolicy = RetryPolicy(),
     chunkSize: Int = 8 * 1024 * 1024,
-    sleep: @escaping (Double) async -> Void = { _ in }
+    sleep: @escaping (Double) async -> Void = { seconds in
+      // 既定は実際に待つ。テストでは記録用に差し替える。
+      try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+    }
   ) {
     self.transport = transport
     self.retryPolicy = retryPolicy
@@ -75,13 +84,18 @@ public struct DriveUploadClient {
 
   /// ファイルをアップロードし、Drive のファイル ID を返す。
   /// 既に同じ artifactID のファイルが存在すれば、それを返して再作成しない。
+  /// 外部送信ゲート（ポリシーの許可 AND セッションの共有承認）を通らない限り
+  /// 送信しない。ゲートはこの入口に組み込み、呼び出し側の任意チェックに依存しない。
   public func uploadFile(
     name: String,
     parentID: String?,
     mimeType: String,
     data: Data,
-    artifactID: UUID
+    artifactID: UUID,
+    policy: PermissionPolicy,
+    sharingApproved: Bool
   ) async throws -> String {
+    try ShareGate.validateUpload(policy: policy, sharingApproved: sharingApproved)
     if let existing = try await findFile(artifactID: artifactID) {
       return existing
     }
@@ -95,25 +109,29 @@ public struct DriveUploadClient {
     return try await uploadChunks(sessionURI: sessionURI, data: data)
   }
 
-  /// appProperties の一意キーで既存ファイルを照合する。
+  /// appProperties の一意キーで既存ファイルを照合する（ゴミ箱内は対象外）。
+  /// 一意キーに対して複数件返るのは前提崩れとしてエラーにする。
   public func findFile(artifactID: UUID) async throws -> String? {
     let query =
       "appProperties has { key='\(Self.artifactKeyProperty)' and value='\(artifactID.uuidString)' }"
+      + " and trashed = false"
     var components = URLComponents(string: "https://www.googleapis.com/drive/v3/files")!
     components.queryItems = [
       URLQueryItem(name: "q", value: query),
       URLQueryItem(name: "fields", value: "files(id)"),
     ]
-    let response = try await transport.send(
+    let response = try await sendWithRetry(
       HTTPRequest(method: "GET", url: components.url!.absoluteString)
     )
-    try validateAuth(response)
     guard response.statusCode == 200 else {
       throw DriveUploadError.httpStatus(response.statusCode)
     }
     let object = try JSONSerialization.jsonObject(with: response.body) as? [String: Any]
-    let files = object?["files"] as? [[String: Any]]
-    return files?.first?["id"] as? String
+    let files = object?["files"] as? [[String: Any]] ?? []
+    if files.count > 1 {
+      throw DriveUploadError.duplicateEntries(files.count)
+    }
+    return files.first?["id"] as? String
   }
 
   private func initiateSession(
@@ -134,7 +152,7 @@ public struct DriveUploadClient {
     let url =
       "https://www.googleapis.com/upload/drive/v3/files"
       + "?uploadType=resumable&fields=id"
-    let response = try await transport.send(
+    let response = try await sendWithRetry(
       HTTPRequest(
         method: "POST",
         url: url,
@@ -146,7 +164,6 @@ public struct DriveUploadClient {
         body: body
       )
     )
-    try validateAuth(response)
     guard response.statusCode == 200 else {
       throw DriveUploadError.httpStatus(response.statusCode)
     }
@@ -160,6 +177,7 @@ public struct DriveUploadClient {
     let total = data.count
     var offset = 0
     var attempt = 0
+    var consecutiveStalls = 0
     while true {
       let end = min(offset + chunkSize, total)
       let chunk = total == 0 ? Data() : data.subdata(in: offset..<end)
@@ -175,29 +193,56 @@ public struct DriveUploadClient {
           body: chunk
         )
       )
-      try validateAuth(response)
       switch response.statusCode {
       case 200, 201:
-        let object = try JSONSerialization.jsonObject(with: response.body) as? [String: Any]
-        guard let id = object?["id"] as? String else {
-          throw DriveUploadError.invalidResponse
-        }
-        return id
+        return try parseFileID(response)
       case 308:
-        // Range: bytes=0-N が返れば N+1 から再開。無ければ現在位置から続行する。
-        if let rangeHeader = response.header("Range"),
-          let last = rangeHeader.split(separator: "-").last,
-          let lastByte = Int(last)
-        {
-          offset = lastByte + 1
-        } else if total == 0 {
-          throw DriveUploadError.invalidResponse
-        } else {
-          offset = end
+        // サーバ提示オフセットは必ず検証する。今回送った範囲を超える値は
+        // 未送信分を飛ばすことになり、総量超過は応答自体が不正。
+        if let candidate = rangeEndPlusOne(response) {
+          if candidate > end || candidate > total {
+            throw DriveUploadError.invalidResponse
+          }
+          if candidate > offset {
+            offset = candidate
+            attempt = 0
+            consecutiveStalls = 0
+            continue
+          }
         }
-        attempt = 0
+        // 前進しなかった場合は状態照会でサーバの実位置に合わせる。
+        // 照会でも進まず、停滞が上限を超えたら諦める（無限ループ防止）。
+        consecutiveStalls += 1
+        guard consecutiveStalls <= 3 else {
+          throw DriveUploadError.noProgress
+        }
+        switch try await queryServerOffset(sessionURI: sessionURI, total: total) {
+        case .completed(let fileID):
+          return fileID
+        case .offset(let serverOffset):
+          if serverOffset > offset {
+            consecutiveStalls = 0
+          } else {
+            consecutiveStalls += 1
+            guard consecutiveStalls <= 3 else {
+              throw DriveUploadError.noProgress
+            }
+          }
+          offset = serverOffset
+          attempt = 0
+        }
       default:
-        if RetryPolicy.isRetryable(httpStatusCode: response.statusCode) {
+        if isRetryableResponse(response) {
+          if (500...599).contains(response.statusCode) {
+            // 5xx ではサーバがチャンクの一部を保存済みの可能性がある。
+            // 再送前に状態照会でサーバ位置へ合わせる（正規の再開手順）。
+            switch try await queryServerOffset(sessionURI: sessionURI, total: total) {
+            case .completed(let fileID):
+              return fileID
+            case .offset(let serverOffset):
+              offset = serverOffset
+            }
+          }
           attempt += 1
           guard retryPolicy.canRetry(completedAttempts: attempt) else {
             throw DriveUploadError.httpStatus(response.statusCode)
@@ -205,8 +250,101 @@ public struct DriveUploadClient {
           await sleep(retryPolicy.delaySeconds(forAttempt: attempt))
           continue
         }
+        try validateAuth(response)
         throw DriveUploadError.httpStatus(response.statusCode)
       }
+    }
+  }
+
+  private enum OffsetQueryResult {
+    case offset(Int)
+    case completed(String)
+  }
+
+  /// 状態照会（Content-Range: bytes */total）。応答の Range が無い場合は
+  /// 「サーバ受信済みは 0 バイト」として扱う（resumable upload の仕様）。
+  /// 照会自体の一時失敗は sendWithRetry で再試行し、404 はセッション期限切れ。
+  private func queryServerOffset(sessionURI: String, total: Int) async throws
+    -> OffsetQueryResult
+  {
+    let response = try await sendWithRetry(
+      HTTPRequest(
+        method: "PUT",
+        url: sessionURI,
+        headers: [
+          "Content-Length": "0",
+          "Content-Range": "bytes */\(total)",
+        ]
+      )
+    )
+    if response.statusCode == 200 || response.statusCode == 201 {
+      return .completed(try parseFileID(response))
+    }
+    if response.statusCode == 404 {
+      throw DriveUploadError.sessionExpired
+    }
+    try validateAuth(response)
+    guard response.statusCode == 308 else {
+      throw DriveUploadError.httpStatus(response.statusCode)
+    }
+    let serverOffset = rangeEndPlusOne(response) ?? 0
+    guard serverOffset <= total else {
+      throw DriveUploadError.invalidResponse
+    }
+    if total > 0 && serverOffset == total {
+      // 全量受信済みなら完了応答が返るはずで、308 のままは応答不正として扱う。
+      throw DriveUploadError.invalidResponse
+    }
+    return .offset(serverOffset)
+  }
+
+  private func parseFileID(_ response: HTTPResponse) throws -> String {
+    let object = try JSONSerialization.jsonObject(with: response.body) as? [String: Any]
+    guard let id = object?["id"] as? String else {
+      throw DriveUploadError.invalidResponse
+    }
+    return id
+  }
+
+  /// Range ヘッダ（bytes=0-N）から「次に送るべきオフセット」を返す。無ければ nil。
+  private func rangeEndPlusOne(_ response: HTTPResponse) -> Int? {
+    guard let rangeHeader = response.header("Range"),
+      let last = rangeHeader.split(separator: "-").last,
+      let lastByte = Int(last)
+    else {
+      return nil
+    }
+    return lastByte + 1
+  }
+
+  /// 403 のうちレート制限（rateLimitExceeded 等）は再試行対象として扱う。
+  private func isRateLimitResponse(_ response: HTTPResponse) -> Bool {
+    guard response.statusCode == 403 else { return false }
+    let body = String(decoding: response.body, as: UTF8.self)
+    return body.contains("rateLimitExceeded") || body.contains("userRateLimitExceeded")
+  }
+
+  private func isRetryableResponse(_ response: HTTPResponse) -> Bool {
+    RetryPolicy.isRetryable(httpStatusCode: response.statusCode)
+      || isRateLimitResponse(response)
+  }
+
+  /// 検索・開始リクエスト用の共通送信。再試行対象は RetryPolicy で再送し、
+  /// 401 と（レート制限でない）403 は型付きエラーで即座に失敗する。
+  private func sendWithRetry(_ request: HTTPRequest) async throws -> HTTPResponse {
+    var attempt = 0
+    while true {
+      let response = try await transport.send(request)
+      if isRetryableResponse(response) {
+        attempt += 1
+        guard retryPolicy.canRetry(completedAttempts: attempt) else {
+          throw DriveUploadError.httpStatus(response.statusCode)
+        }
+        await sleep(retryPolicy.delaySeconds(forAttempt: attempt))
+        continue
+      }
+      try validateAuth(response)
+      return response
     }
   }
 
@@ -214,7 +352,7 @@ public struct DriveUploadClient {
     if response.statusCode == 401 {
       throw DriveUploadError.unauthorized
     }
-    if response.statusCode == 403 {
+    if response.statusCode == 403 && !isRateLimitResponse(response) {
       throw DriveUploadError.forbidden
     }
   }

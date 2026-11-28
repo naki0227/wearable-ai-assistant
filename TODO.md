@@ -31,3 +31,4 @@
 - [未着手] Apple Developer 署名 / Bundle ID の確定
 - [未着手] Google Cloud OAuth クライアント作成・Drive API 有効化
 - [未着手] Meta Wearables Developer Center でのプロジェクト登録
+- [未着手] CI の swift-format lint 必須化（整形ベースライン確定後）と actions/checkout の SHA ピン（レビュー指摘 #11、2026-11-28）
