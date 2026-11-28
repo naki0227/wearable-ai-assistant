@@ -38,3 +38,10 @@
 - CI 初回結果の確認と、失敗時の修正。
 - main のブランチ保護は権限制約を確認してから設定する。
 - 次に読むファイル: 本書と TODO.md。次コマンド: `gh run list` で CI 結果を確認。
+
+## 追記（2026-11-28 18:10 JST）: CI 結果とマージ
+
+- PR #1 CI 成功（run 46128551885、swift build / swift test 通過）。
+- 続く PR #2（run 46128564760）と PR #3（再実行 run 46128694605）も CI 成功し、3 PR とも main へマージ済み。
+- main のブランチ保護を設定: 必須チェック `build-and-test`（strict）、force push と削除を禁止。
+- gh の workflow スコープは本人のデバイスフロー承認で追加済み。
