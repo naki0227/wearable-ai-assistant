@@ -50,6 +50,9 @@ final class EndToEndPipelineTests: XCTestCase {
     )
     try coordinator.start(sessionID: sessionID, mode: .audioOnly, source: .mock)
     adapter.emitFrameData(Data(repeating: 1, count: 100))
+    // データ処理は非同期キューで行われ、単調時計は処理時点で読まれる。
+    // 先に流し切ってから時計を進める。
+    coordinator.flushPendingWork()
     monotonic = 301
     adapter.emitFrameData(Data(repeating: 2, count: 100))
     coordinator.flushPendingWork()
