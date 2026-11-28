@@ -22,7 +22,7 @@ let package = Package(
       dependencies: [
         .product(name: "MWDATCore", package: "meta-wearables-dat-ios"),
         .product(name: "MWDATCamera", package: "meta-wearables-dat-ios"),
-        .product(name: "WearableLifeLogCore", package: "WearableLifeLogCore"),
+        .product(name: "WearableLifeLogCore", package: "wearable-ai-assistant"),
       ]
     )
   ]
