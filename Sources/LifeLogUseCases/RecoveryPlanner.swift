@@ -6,17 +6,20 @@ public struct RecoveryOutcome: Equatable, Sendable {
   public var sessions: [RecordingSession]
   public var segments: [Segment]
   public var jobs: [ProcessingJob]
+  public var uploadJobs: [UploadJob]
   public var actions: [String]
 
   public init(
     sessions: [RecordingSession],
     segments: [Segment],
     jobs: [ProcessingJob],
+    uploadJobs: [UploadJob] = [],
     actions: [String]
   ) {
     self.sessions = sessions
     self.segments = segments
     self.jobs = jobs
+    self.uploadJobs = uploadJobs
     self.actions = actions
   }
 }
@@ -28,6 +31,7 @@ public enum RecoveryPlanner {
     sessions: [RecordingSession],
     segments: [Segment],
     jobs: [ProcessingJob],
+    uploadJobs: [UploadJob] = [],
     retryPolicy: RetryPolicy = RetryPolicy(),
     now: Date
   ) -> RecoveryOutcome {
@@ -70,13 +74,16 @@ public enum RecoveryPlanner {
       return segment
     }
 
+    // 実行中に終了したジョブは、その実行を 1 回の試行として attempts に数える。
+    // 数えないと、アプリを落とすジョブが起動のたびに同じ回数で再スケジュールされ、上限に届かない。
     let recoveredJobs = jobs.map { job -> ProcessingJob in
       if job.status == .running {
         var copy = job
-        if retryPolicy.canRetry(completedAttempts: job.attempts) {
+        copy.attempts += 1
+        if retryPolicy.canRetry(completedAttempts: copy.attempts) {
           copy.status = .retryScheduled
           copy.nextRetryAt = now.addingTimeInterval(
-            retryPolicy.delaySeconds(forAttempt: job.attempts + 1))
+            retryPolicy.delaySeconds(forAttempt: copy.attempts))
           actions.append("job \(job.id) rescheduled")
         } else {
           copy.status = .failed
@@ -89,10 +96,28 @@ public enum RecoveryPlanner {
       return job
     }
 
+    let recoveredUploadJobs = uploadJobs.map { job -> UploadJob in
+      guard job.status == .running else { return job }
+      var copy = job
+      copy.attempts += 1
+      if retryPolicy.canRetry(completedAttempts: copy.attempts) {
+        copy.status = .retryScheduled
+        copy.nextRetryAt = now.addingTimeInterval(
+          retryPolicy.delaySeconds(forAttempt: copy.attempts))
+        actions.append("upload \(job.id) rescheduled")
+      } else {
+        copy.status = .failed
+        copy.nextRetryAt = nil
+        actions.append("upload \(job.id) failed: retry limit exceeded")
+      }
+      return copy
+    }
+
     return RecoveryOutcome(
       sessions: recoveredSessions,
       segments: recoveredSegments,
       jobs: recoveredJobs,
+      uploadJobs: recoveredUploadJobs,
       actions: actions
     )
   }

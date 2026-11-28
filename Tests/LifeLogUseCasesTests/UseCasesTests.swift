@@ -192,4 +192,50 @@ final class UseCasesTests: XCTestCase {
       session, to: .starting, at: t0.addingTimeInterval(60))
     XCTAssertNil(session.endedAtUTC)
   }
+
+  func testRecoveryCountsInterruptedRunAsAttempt() {
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let first = ProcessingJob(
+      id: UUID(),
+      segmentID: UUID(),
+      stage: .transcription,
+      status: .running,
+      attempts: 0
+    )
+    // 上限 5 回のうち 4 回終わっていて、5 回目の実行中にアプリが落ちた
+    let last = ProcessingJob(
+      id: UUID(),
+      segmentID: UUID(),
+      stage: .vision,
+      status: .running,
+      attempts: 4
+    )
+    let outcome = RecoveryPlanner.recover(
+      sessions: [], segments: [], jobs: [first, last], now: now)
+    XCTAssertEqual(outcome.jobs[0].attempts, 1)
+    XCTAssertEqual(outcome.jobs[0].status, .retryScheduled)
+    XCTAssertEqual(outcome.jobs[0].nextRetryAt, now.addingTimeInterval(2))
+    XCTAssertEqual(outcome.jobs[1].attempts, 5)
+    XCTAssertEqual(outcome.jobs[1].status, .failed)
+  }
+
+  func testRecoveryReschedulesRunningUploads() {
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let running = UploadJob(id: UUID(), artifactID: UUID(), status: .running, attempts: 1)
+    let exhausted = UploadJob(id: UUID(), artifactID: UUID(), status: .running, attempts: 4)
+    let done = UploadJob(id: UUID(), artifactID: UUID(), remoteID: "f", status: .succeeded)
+    let outcome = RecoveryPlanner.recover(
+      sessions: [],
+      segments: [],
+      jobs: [],
+      uploadJobs: [running, exhausted, done],
+      now: now
+    )
+    XCTAssertEqual(outcome.uploadJobs.map(\.status), [.retryScheduled, .failed, .succeeded])
+    XCTAssertEqual(outcome.uploadJobs[0].attempts, 2)
+    XCTAssertEqual(outcome.uploadJobs[0].nextRetryAt, now.addingTimeInterval(4))
+    XCTAssertNil(outcome.uploadJobs[1].nextRetryAt)
+    XCTAssertEqual(outcome.uploadJobs[2], done)
+    XCTAssertEqual(outcome.actions.count, 2)
+  }
 }

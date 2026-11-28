@@ -17,6 +17,7 @@
 - [進行中] PR 04: Meta DAT adapter、公式 Mock Device Kit、接続 / 入力 / ストリーム（SDK 1.1.0 調査完了、CaptureAdapter 境界と Fake を実装。実アダプタと公式 Mock は Xcode プロジェクト作成後）
 - [x] PR 05: Speech / Vision / Foundation Models、要約、TTS、ローカル検索（境界・抽出型要約・パイプラインまで。実認識アダプタはコンパイル検証のみ、ローカル検索は PR 07 の日次レビュー側で扱う）
 - [進行中] PR 06: Google 認証、Drive 同期、再開・重複排除、同期 UI（resumable upload と Mock HTTP 異常系は PR #3 でマージ済み・CI 成功。OAuth と実同期はアカウント設定待ち）
+- [進行中] Issue #9 レビュー指摘: 指摘 1〜5 は PR #11 で修正済み。残りのうち「中断した試行を数える」と「UploadJob の復旧」を PR #10 で修正中。指摘 7（ファイルベースのアップロード）と軽微な項目は未着手
 - [未着手] PR 07: 日次出力、承認画面、定期実行プロンプト、Vault 候補生成 / 手動差分
 - [未着手] PR 08: 実機前の E2E、性能 / アクセシビリティ / セキュリティ、docs 整備
 - [未着手] PR 09: Ray-Ban 実機到着後の検証と修正（`docs/hardware-validation.md`）

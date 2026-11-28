@@ -13,6 +13,7 @@ public struct ProcessingJob: Codable, Equatable, Sendable, Identifiable {
   public let segmentID: UUID
   public let stage: ProcessingStage
   public var status: JobStatus
+  /// 終わった試行の回数（成功・失敗に加え、アプリ終了で中断した試行も 1 回と数える）
   public var attempts: Int
   public var nextRetryAt: Date?
   public var errorCode: String?
@@ -43,6 +44,7 @@ public struct UploadJob: Codable, Equatable, Sendable, Identifiable {
   /// Drive 側ファイル ID。未作成は nil
   public var remoteID: String?
   public var status: JobStatus
+  /// 終わった試行の回数（ProcessingJob.attempts と同じ数え方）
   public var attempts: Int
   public var nextRetryAt: Date?
 
