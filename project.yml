@@ -16,11 +16,7 @@ targets:
       - App
     dependencies:
       - package: WearableLifeLogCore
-        product: LifeLogDomain
-      - package: WearableLifeLogCore
-        product: LifeLogUseCases
-      - package: WearableLifeLogCore
-        product: LifeLogInfrastructure
+        product: WearableLifeLogCore
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.enludus.wearablelifelog
