@@ -62,7 +62,8 @@ final class EndToEndPipelineTests: XCTestCase {
 
     // 2) 処理: 区間ファイルを読み、文字起こし → 要約
     let firstArtifact = try XCTUnwrap(manifest.segments.first?.artifacts.first)
-    let segmentURL = tempDirectory
+    let segmentURL =
+      tempDirectory
       .appendingPathComponent(sessionID.uuidString, isDirectory: true)
       .appendingPathComponent(firstArtifact.relativePath)
     let audioData = try Data(contentsOf: segmentURL)
@@ -124,10 +125,12 @@ final class EndToEndPipelineTests: XCTestCase {
     let note = DailyReviewBuilder().buildNote(
       date: record.session.startedAtUTC,
       timeZone: TimeZone(identifier: "Asia/Tokyo")!,
+      policy: PermissionPolicy(
+        captureAllowed: true, recordingAllowed: true, externalSendAllowed: true),
       sessions: [
         DailyReviewBuilder.SessionInput(
           session: record.session,
-          transcripts: outcome.transcript.map { [$0] } ?? [],
+          sharingApproved: true,
           summaries: outcome.summary.map { [$0] } ?? []
         )
       ]
