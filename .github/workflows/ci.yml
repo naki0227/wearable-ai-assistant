@@ -30,3 +30,28 @@ jobs:
 
       - name: Test
         run: swift test
+
+  app-build:
+    # XcodeGen でプロジェクトを生成し、アプリターゲットがシミュレータ向けに
+    # ビルドできることを確認する。署名は無効化し、実機配布は対象外。
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build app for iOS Simulator (no signing)
+        run: |
+          xcodebuild build \
+            -project WearableLifeLog.xcodeproj \
+            -scheme WearableLifeLog \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO
