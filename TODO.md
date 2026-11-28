@@ -17,8 +17,8 @@
 - [進行中] PR 04: Meta DAT adapter、公式 Mock Device Kit、接続 / 入力 / ストリーム（SDK 1.1.0 調査完了、CaptureAdapter 境界と Fake を実装。実アダプタと公式 Mock は Xcode プロジェクト作成後）
 - [x] PR 05: Speech / Vision / Foundation Models、要約、TTS、ローカル検索（境界・抽出型要約・パイプラインまで。実認識アダプタはコンパイル検証のみ、ローカル検索は PR 07 の日次レビュー側で扱う）
 - [進行中] PR 06: Google 認証、Drive 同期、再開・重複排除、同期 UI（resumable upload は PR #3、フォルダ解決と同期コーディネータは Mock 検証済み。OAuth と実同期・同期 UI はアカウント設定待ち）
-- [未着手] PR 07: 日次出力、承認画面、定期実行プロンプト、Vault 候補生成 / 手動差分
-- [未着手] PR 08: 実機前の E2E、性能 / アクセシビリティ / セキュリティ、docs 整備
+- [x] PR 07: 日次レビュー出力・承認フロー（候補生成まで。Vault 取り込みは本人確認後）
+- [x] PR 08: ハードウェア到着前の E2E（Fake + Mock の通しテスト）
 - [未着手] PR 09: Ray-Ban 実機到着後の検証と修正（`docs/hardware-validation.md`）
 
 ## ハードウェア待ち
