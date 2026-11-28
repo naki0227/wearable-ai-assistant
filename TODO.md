@@ -15,7 +15,7 @@
 - [完了] PR 02: Domain / UseCase、Session / Segment、ローカル永続化、Fake、復旧（PR #2 マージ済み、CI 成功）
 - [x] PR 03: iPhone 音声 / カメラ（フレームストリーム）、ファイル入力、区間 writer、履歴 / 記録 UI
 - [進行中] PR 04: Meta DAT adapter、公式 Mock Device Kit、接続 / 入力 / ストリーム（SDK 1.1.0 調査完了、CaptureAdapter 境界と Fake を実装。実アダプタと公式 Mock は Xcode プロジェクト作成後）
-- [未着手] PR 05: Speech / Vision / Foundation Models、要約、TTS、ローカル検索
+- [x] PR 05: Speech / Vision / Foundation Models、要約、TTS、ローカル検索（境界・抽出型要約・パイプラインまで。実認識アダプタはコンパイル検証のみ、ローカル検索は PR 07 の日次レビュー側で扱う）
 - [進行中] PR 06: Google 認証、Drive 同期、再開・重複排除、同期 UI（resumable upload と Mock HTTP 異常系は PR #3 でマージ済み・CI 成功。OAuth と実同期はアカウント設定待ち）
 - [未着手] PR 07: 日次出力、承認画面、定期実行プロンプト、Vault 候補生成 / 手動差分
 - [未着手] PR 08: 実機前の E2E、性能 / アクセシビリティ / セキュリティ、docs 整備
