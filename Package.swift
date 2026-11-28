@@ -42,7 +42,7 @@ let package = Package(
     ),
     .testTarget(
       name: "LifeLogInfrastructureTests",
-      dependencies: ["LifeLogDomain", "LifeLogUseCases", "LifeLogInfrastructure"],
+      dependencies: ["LifeLogDomain", "LifeLogInfrastructure"],
       path: "Tests/LifeLogInfrastructureTests"
     ),
   ]

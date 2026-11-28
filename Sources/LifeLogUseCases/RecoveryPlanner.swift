@@ -32,23 +32,30 @@ public enum RecoveryPlanner {
     segments: [Segment],
     jobs: [ProcessingJob],
     uploadJobs: [UploadJob] = [],
-    retryPolicy: RetryPolicy = RetryPolicy()
+    retryPolicy: RetryPolicy = RetryPolicy(),
+    now: Date
   ) -> RecoveryOutcome {
     var actions: [String] = []
 
     let recoveredSessions = sessions.map { session -> RecordingSession in
       switch session.state {
-      case .starting, .recording, .stopping:
-        // 遷移の規則は SessionStateMachine だけに置く。復旧だけ別の規則で書き換えない。
-        let endedAt = lastRecordedInstant(of: session, segments: segments)
-        do {
-          let copy = try SessionStateMachine.transition(session, to: .interrupted, at: endedAt)
+      case .recording:
+        // 正規の遷移が使えるものは状態機械を通し、終了時刻の不変条件を保つ。
+        if let transitioned = try? SessionStateMachine.transition(
+          session, to: .interrupted, at: now)
+        {
           actions.append("session \(session.id) marked interrupted")
-          return copy
-        } catch {
-          actions.append("session \(session.id) left as \(session.state.rawValue): \(error)")
-          return session
+          return transitioned
         }
+        return session
+      case .starting, .stopping:
+        // 状態機械では .interrupted への遷移が定義されていない状態。
+        // 復旧専用の直接修正として、終了時刻も併せて埋める。
+        var copy = session
+        copy.state = .interrupted
+        copy.endedAtUTC = now
+        actions.append("session \(session.id) marked interrupted")
+        return copy
       default:
         return session
       }
@@ -67,21 +74,26 @@ public enum RecoveryPlanner {
       return segment
     }
 
-    // 実行中に終了したジョブは、その実行を 1 回の試行として数える。
+    // 実行中に終了したジョブは、その実行を 1 回の試行として attempts に数える。
     // 数えないと、アプリを落とすジョブが起動のたびに同じ回数で再スケジュールされ、上限に届かない。
     let recoveredJobs = jobs.map { job -> ProcessingJob in
-      guard job.status == .running else { return job }
-      var copy = job
-      copy.attempts += 1
-      if retryPolicy.canRetry(completedAttempts: copy.attempts) {
-        copy.status = .retryScheduled
-        actions.append("job \(job.id) rescheduled")
-      } else {
-        copy.status = .failed
-        copy.errorCode = "retryLimitExceeded"
-        actions.append("job \(job.id) failed: retry limit exceeded")
+      if job.status == .running {
+        var copy = job
+        copy.attempts += 1
+        if retryPolicy.canRetry(completedAttempts: copy.attempts) {
+          copy.status = .retryScheduled
+          copy.nextRetryAt = now.addingTimeInterval(
+            retryPolicy.delaySeconds(forAttempt: copy.attempts))
+          actions.append("job \(job.id) rescheduled")
+        } else {
+          copy.status = .failed
+          copy.errorCode = "retryLimitExceeded"
+          copy.nextRetryAt = nil
+          actions.append("job \(job.id) failed: retry limit exceeded")
+        }
+        return copy
       }
-      return copy
+      return job
     }
 
     let recoveredUploadJobs = uploadJobs.map { job -> UploadJob in
@@ -90,9 +102,12 @@ public enum RecoveryPlanner {
       copy.attempts += 1
       if retryPolicy.canRetry(completedAttempts: copy.attempts) {
         copy.status = .retryScheduled
+        copy.nextRetryAt = now.addingTimeInterval(
+          retryPolicy.delaySeconds(forAttempt: copy.attempts))
         actions.append("upload \(job.id) rescheduled")
       } else {
         copy.status = .failed
+        copy.nextRetryAt = nil
         actions.append("upload \(job.id) failed: retry limit exceeded")
       }
       return copy
@@ -105,17 +120,5 @@ public enum RecoveryPlanner {
       uploadJobs: recoveredUploadJobs,
       actions: actions
     )
-  }
-
-  /// 中断したセッションの終了時刻。復旧した時刻（数日後のこともある）ではなく、
-  /// 最後に記録された区間の終わりを使う。区間が無ければ開始時刻。
-  /// 区間オフセットは単調時計ベースなので、壁時計がずれていれば多少の誤差は残る。
-  static func lastRecordedInstant(of session: RecordingSession, segments: [Segment]) -> Date {
-    let lastEndMs =
-      segments
-      .filter { $0.sessionID == session.id }
-      .map { $0.startOffsetMs + $0.durationMs }
-      .max() ?? 0
-    return session.startedAtUTC.addingTimeInterval(Double(lastEndMs) / 1000)
   }
 }
