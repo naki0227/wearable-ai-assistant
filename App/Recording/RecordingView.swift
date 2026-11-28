@@ -22,13 +22,24 @@ final class RecordingViewModel: ObservableObject {
     FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
   }
 
-  /// 開始ボタン用。iPhone ソースでは先にマイク権限を要求してから開始する。
+  private var usesIPhoneCamera: Bool {
+    source == .iPhone && (mode == .continuousVideo || mode == .phoneOnly)
+  }
+
+  /// 開始ボタン用。iPhone ソースでは先に権限（カメラ/マイク）を要求する。
   func startTapped() {
     Task {
       if source == .iPhone {
-        let granted = await AVAudioApplication.requestRecordPermission()
+        let granted: Bool
+        if usesIPhoneCamera {
+          granted =
+            AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+            || await AVCaptureDevice.requestAccess(for: .video)
+        } else {
+          granted = await AVAudioApplication.requestRecordPermission()
+        }
         guard granted else {
-          statusText = "マイクの許可が必要です（設定アプリで許可してください）"
+          statusText = "権限の許可が必要です（設定アプリで許可してください）"
           return
         }
       }
@@ -39,15 +50,18 @@ final class RecordingViewModel: ObservableObject {
   func start() {
     let sessionID = UUID()
     let newAdapter: CaptureAdapter =
-      source == .iPhone ? PhoneAudioCaptureAdapter() : FakeCaptureAdapter()
-    let isAudio = mode == .audioOnly || mode == .phoneOnly
+      source == .iPhone
+      ? (usesIPhoneCamera ? PhoneCameraCaptureAdapter() : PhoneAudioCaptureAdapter())
+      : FakeCaptureAdapter()
+    let isAudio = mode == .audioOnly
     let writer = FileSegmentWriter(
       sessionID: sessionID,
       directory: documentsDirectory.appendingPathComponent(
         "LifeLog/\(sessionID.uuidString)"),
-      kind: isAudio ? .audio : .other,
-      fileExtension: isAudio ? "pcm" : "bin",
-      mimeType: isAudio ? "audio/L16" : "application/octet-stream"
+      kind: usesIPhoneCamera ? .frame : (isAudio ? .audio : .other),
+      fileExtension: usesIPhoneCamera ? "jpg" : (isAudio ? "pcm" : "bin"),
+      mimeType: usesIPhoneCamera
+        ? "image/jpeg" : (isAudio ? "audio/L16" : "application/octet-stream")
     )
     let store = FileSessionStore(
       directory: documentsDirectory.appendingPathComponent("LifeLog/index"))
@@ -126,8 +140,12 @@ struct RecordingView: View {
           }
         }
         .disabled(viewModel.isRecording)
-        if viewModel.source == .iPhone && viewModel.mode != .audioOnly {
-          Text("iPhone ソースで現在使えるのは音声のみです")
+        if viewModel.source == .iPhone
+          && viewModel.mode != .audioOnly
+          && viewModel.mode != .continuousVideo
+          && viewModel.mode != .phoneOnly
+        {
+          Text("iPhone ソースで使えるのは音声のみ・常時映像・スマホのみです")
             .font(.footnote)
             .foregroundStyle(.secondary)
         }
@@ -138,7 +156,12 @@ struct RecordingView: View {
           Button("停止", role: .destructive) { viewModel.stop() }
         } else {
           Button("記録開始") { viewModel.startTapped() }
-            .disabled(viewModel.source == .iPhone && viewModel.mode != .audioOnly)
+            .disabled(
+              viewModel.source == .iPhone
+                && viewModel.mode != .audioOnly
+                && viewModel.mode != .continuousVideo
+                && viewModel.mode != .phoneOnly
+            )
         }
         if let lastResult = viewModel.lastResult {
           Text(lastResult)
