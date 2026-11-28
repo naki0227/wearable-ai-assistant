@@ -31,3 +31,21 @@
 - iPhone カメラ映像（AVCaptureSession + AVAssetWriter への接続）。
 - ファイル入力（fileImport ソース）と履歴画面。
 - 区間ファイルは生 PCM（audio/L16）のため、再生・文字起こし向け形式化は PR 05 で扱う。
+
+## 追記: コードレビュー（PR #8）への対応
+
+独立レビューで高4件・中5件・低1件の指摘を受け、同一 PR 内で修正した。
+
+- Coordinator の内部状態を専用直列キューへ寄せ、データ/イベントはキュー投入のみにした。
+  並行投入（1,000回）の合計バイト数を保つテストを追加。
+- 複数境界を一度に跨ぐ場合は境界ごとに区間を閉じ、データの無い区間は
+  gapReason "noDataReceived" を付けて残す（650秒ジャンプのテスト追加）。
+  なおチャンク自体を境界で分割はしない（チャンク単位の粒度。バッファの時刻分割は今後の課題）。
+- 開始はロールバック可能にし（writer/アダプタの後始末と .failed 遷移）、
+  データハンドラはアダプタ開始前に登録する形へ変更。
+- stop() のクローズ失敗時は .failed へ遷移して保存し、.stopping に固まらないようにした。
+- 書き込み失敗は記録の失敗として扱い、アダプタ停止と .failed 遷移に結び付けた。
+- Coordinator に onStateChange と currentManifest() を追加し、中断・失敗が UI に伝わるようにした。
+- sessionID の一致を Coordinator 開始時に検証する（LifeLogError.sessionIDMismatch）。
+- iPhone アダプタは AVAudioConverter で mono Int16 PCM へ変換し、宣言（audio/L16）と一致させた。
+  マイク権限の要求は RecordingView の開始前に AVAudioApplication で行う。

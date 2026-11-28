@@ -1,6 +1,7 @@
 // 記録画面（PR 03）。入力ソースとモードを選び、RecordingCoordinator で開始・停止する。
 // 外部送信は常時無効（ポリシーの externalSendAllowed は false のまま）。
 
+import AVFoundation
 import LifeLogDomain
 import LifeLogInfrastructure
 import SwiftUI
@@ -19,6 +20,20 @@ final class RecordingViewModel: ObservableObject {
 
   private var documentsDirectory: URL {
     FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+  }
+
+  /// 開始ボタン用。iPhone ソースでは先にマイク権限を要求してから開始する。
+  func startTapped() {
+    Task {
+      if source == .iPhone {
+        let granted = await AVAudioApplication.requestRecordPermission()
+        guard granted else {
+          statusText = "マイクの許可が必要です（設定アプリで許可してください）"
+          return
+        }
+      }
+      start()
+    }
   }
 
   func start() {
@@ -43,6 +58,22 @@ final class RecordingViewModel: ObservableObject {
       policy: PermissionPolicy(captureAllowed: true, recordingAllowed: true),
       monotonicNow: { ProcessInfo.processInfo.systemUptime }
     )
+    newCoordinator.onStateChange = { [weak self, weak newCoordinator] state in
+      Task { @MainActor in
+        guard let self else { return }
+        if state == .interrupted || state == .failed {
+          self.mockTimer?.invalidate()
+          self.mockTimer = nil
+          self.isRecording = false
+          self.statusText =
+            state == .interrupted ? "記録が中断されました" : "記録が失敗しました"
+          if let count = newCoordinator?.currentManifest()?.segments.count {
+            self.lastResult = "確定済みの区間 \(count) 件は保存されています（外部送信は無効）"
+          }
+          self.adapter = nil
+        }
+      }
+    }
     do {
       try newCoordinator.start(sessionID: sessionID, mode: mode, source: source)
       adapter = newAdapter
@@ -106,7 +137,7 @@ struct RecordingView: View {
         if viewModel.isRecording {
           Button("停止", role: .destructive) { viewModel.stop() }
         } else {
-          Button("記録開始") { viewModel.start() }
+          Button("記録開始") { viewModel.startTapped() }
             .disabled(viewModel.source == .iPhone && viewModel.mode != .audioOnly)
         }
         if let lastResult = viewModel.lastResult {

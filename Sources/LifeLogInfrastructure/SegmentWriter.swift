@@ -22,16 +22,20 @@ public struct FinalizedSegment: Equatable, Sendable {
 /// 区間ファイルへの書き込み境界。1区間 = 1ファイルとし、閉じる時点で
 /// SHA-256 とサイズを確定させる。
 public protocol SegmentWriting: AnyObject {
+  /// この writer が対象とするセッション。Coordinator は開始時に一致を検証する。
+  var sessionID: UUID { get }
   func openSegment(sequence: Int, startOffsetMs: Int64) throws
   func append(_ data: Data) throws
   @discardableResult
   func closeSegment(endOffsetMs: Int64) throws -> FinalizedSegment?
+  /// 開いている区間を破棄する。クローズ失敗時の後始末用で、例外は投げない。
+  func abandonSegment()
 }
 
 /// ファイルシステム実装。セッションディレクトリ直下に segment-000.<ext> の形で書く。
 /// ファイル名に人物名や会話内容を含めない（計画書の命名規則）。
 public final class FileSegmentWriter: SegmentWriting {
-  private let sessionID: UUID
+  public let sessionID: UUID
   private let directory: URL
   private let kind: ArtifactKind
   private let fileExtension: String
@@ -131,5 +135,13 @@ public final class FileSegmentWriter: SegmentWriting {
     self.openSegmentState = nil
     self.openFileName = nil
     return FinalizedSegment(segment: segment, artifact: artifact)
+  }
+
+  public func abandonSegment() {
+    try? handle?.close()
+    handle = nil
+    hasher = nil
+    openSegmentState = nil
+    openFileName = nil
   }
 }
