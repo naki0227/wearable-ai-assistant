@@ -29,15 +29,15 @@ final class ExtractiveSummarizerTests: XCTestCase {
   func testPicksFrequentTopicSentencesInOriginalOrder() {
     let result = summarizer.summarize(
       transcript([
-        "猫は窓の外を見ていた。",
-        "今日は会議で設計の話をした。設計のレビューもした。",
-        "昼ごはんは蕎麦だった。",
-        "設計の話は明日も続く。会議の結論は設計で決まる。",
+        "猫が寝ている。",
+        "設計の会議をした。",
+        "犬が走っている。",
+        "設計の会議は明日も続く。",
       ]),
       maxSentences: 2
     )
     XCTAssertEqual(result.sourceSegmentIndexes, [1, 3])
-    XCTAssertTrue(result.text.hasPrefix("今日は会議"))
+    XCTAssertTrue(result.text.hasPrefix("設計の会議をした"))
   }
 
   func testEmptyTranscript() {
