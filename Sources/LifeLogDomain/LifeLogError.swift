@@ -10,4 +10,6 @@ public enum LifeLogError: Error, Equatable, Sendable {
   case uploadNotApproved
   /// 再試行上限に到達
   case retryLimitExceeded
+  /// 組み立て時の不整合（例: Coordinator と Writer のセッション ID 不一致）
+  case sessionIDMismatch
 }

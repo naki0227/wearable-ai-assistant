@@ -25,6 +25,8 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchStoryboardName: ""
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "記録のためにマイクを使用します。録音は端末内に保存され、外部送信は初期設定では無効です。"
+        INFOPLIST_KEY_NSCameraUsageDescription: "記録のためにカメラを使用します。映像は端末内に保存され、外部送信は初期設定では無効です。"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         CURRENT_PROJECT_VERSION: "1"
         MARKETING_VERSION: "0.1.0"
