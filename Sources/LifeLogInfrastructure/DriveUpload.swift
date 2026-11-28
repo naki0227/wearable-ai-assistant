@@ -34,7 +34,7 @@ public struct HTTPResponse: Equatable, Sendable {
   }
 }
 
-public protocol HTTPTransport {
+public protocol HTTPTransport: Sendable {
   func send(_ request: HTTPRequest) async throws -> HTTPResponse
 }
 
@@ -58,7 +58,7 @@ public enum DriveUploadError: Error, Equatable, Sendable {
 /// 手順は Google の resumable upload（session URI、PUT、Content-Range、308、オフセット照会）に従い、
 /// iOS 独自の resume 仕組みとは混同しない。
 /// 重複作成対策として appProperties の一意キーで事前にサーバ照合する。
-public struct DriveUploadClient {
+public struct DriveUploadClient: Sendable {
   private let transport: HTTPTransport
   private let retryPolicy: RetryPolicy
   private let chunkSize: Int
@@ -331,7 +331,8 @@ public struct DriveUploadClient {
 
   /// 検索・開始リクエスト用の共通送信。再試行対象は RetryPolicy で再送し、
   /// 401 と（レート制限でない）403 は型付きエラーで即座に失敗する。
-  private func sendWithRetry(_ request: HTTPRequest) async throws -> HTTPResponse {
+  /// DriveFolderResolver と送信規約を共有するため internal にしている。
+  func sendWithRetry(_ request: HTTPRequest) async throws -> HTTPResponse {
     var attempt = 0
     while true {
       let response = try await transport.send(request)
@@ -348,7 +349,7 @@ public struct DriveUploadClient {
     }
   }
 
-  private func validateAuth(_ response: HTTPResponse) throws {
+  func validateAuth(_ response: HTTPResponse) throws {
     if response.statusCode == 401 {
       throw DriveUploadError.unauthorized
     }
