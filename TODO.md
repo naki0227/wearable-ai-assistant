@@ -14,7 +14,7 @@
   - [保留] Xcode アプリプロジェクト作成（ローカル Xcode 環境が必要。ADR-006）
 - [完了] PR 02: Domain / UseCase、Session / Segment、ローカル永続化、Fake、復旧（PR #2 マージ済み、CI 成功）
 - [x] PR 03: iPhone 音声 / カメラ（フレームストリーム）、ファイル入力、区間 writer、履歴 / 記録 UI
-- [進行中] PR 04: Meta DAT adapter、公式 Mock Device Kit、接続 / 入力 / ストリーム（SDK 1.1.0 調査完了、CaptureAdapter 境界と Fake を実装。実アダプタと公式 Mock は Xcode プロジェクト作成後）
+- [進行中] PR 04: Meta DAT adapter、公式 Mock Device Kit、接続 / 入力 / ストリーム（SDK 1.1.0 の実アダプタを Adapters/MetaDAT に実装し macos-26 CI で検証中。公式 Mock と実機確認は残り）
 - [x] PR 05: Speech / Vision / Foundation Models、要約、TTS、ローカル検索（境界・抽出型要約・パイプラインまで。実認識アダプタはコンパイル検証のみ、ローカル検索は PR 07 の日次レビュー側で扱う）
 - [進行中] PR 06: Google 認証、Drive 同期、再開・重複排除、同期 UI（resumable upload は PR #3、フォルダ解決と同期コーディネータは Mock 検証済み。OAuth と実同期・同期 UI はアカウント設定待ち）
 - [進行中] Issue #9 レビュー指摘: 指摘 1〜5 は PR #11 で修正済み。「中断した試行を数える」と「UploadJob の復旧」は PR #10 でマージ済み。指摘 7（ファイルベースのアップロード）と軽微な項目は未着手

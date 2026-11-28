@@ -77,3 +77,20 @@
   `App/Adapters/` の参照実装を実体化する（PR 04）。
 - SDK の失敗理由（thermalHot 等）は Domain の中断理由へ写像する。
 - バージョンは 1.1.0 に固定し、更新時は CHANGELOG を確認してから上げる。
+
+## 追記（2026-11-28）: 1.1.0 の実物インターフェースで確定した API
+
+SDK はソースではなく xcframework（バイナリ）配布で、`.swiftinterface` を実読して確定した。
+
+- フレーム受け取り: `Stream.videoFramePublisher: any Announcer<VideoFrame>`。
+  `Announcer.listen(@Sendable (T) -> Void) -> any AnyListenerToken`（cancel は async）。
+  `VideoFrame.sampleBuffer: CMSampleBuffer` と `makeUIImage() -> UIImage?`。
+- 写真: `Stream.capturePhoto(format: .jpeg) -> Bool` は要求の受理のみで、
+  実バイトは `Stream.photoDataPublisher: Announcer<PhotoData>`（`PhotoData.data`）で届く。
+- `DeviceSession.addCamera(config:) throws -> Camera?`、`Camera.stream` / `Camera.photo` /
+  `Camera.stop()`、`Stream.start()` / `stop()` はいずれも同期 API。
+- 権限: `checkPermissionStatus(.camera)` / `requestPermission(.camera)` は async。
+- `Wearables.configure() throws` が初期化に必要。`AutoDeviceSelector(wearables:filter:)`。
+- セッション状態は `DeviceSession.stateStream()`（AsyncStream）でも追える。
+- 実アダプタは `Adapters/MetaDAT/` の独立パッケージに実装した（PR 04 本体）。
+  ルートパッケージとは分離し、macos-26 の CI ジョブ dat-build でビルド検証する。
