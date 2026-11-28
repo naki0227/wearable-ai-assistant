@@ -2,6 +2,18 @@ import Foundation
 import LifeLogDomain
 import LifeLogUseCases
 
+/// このエラーを投げると、パイプラインは再試行せずにジョブを失敗にする。
+/// 認識器が使えない・権限がない等、待っても直らない失敗に使う。
+public protocol NonRetryableError: Error {}
+
+/// 音声認識の決定的な失敗。App 側の Speech アダプタが投げる。
+/// 利用者の対処がケースごとに違うため、errorCode でも区別する。
+public enum SpeechTranscriptionError: Error, NonRetryableError, Sendable {
+  case recognizerUnavailable
+  case onDeviceRecognitionUnavailable
+  case audioFormatUnavailable
+}
+
 /// 文字起こしの境界。実装は Speech フレームワーク（App 側）や Fake（テスト）。
 /// 実装はどのスレッドから呼ばれても安全でなければならない。
 public protocol Transcribing: Sendable {
@@ -188,6 +200,36 @@ public final class ProcessingPipeline: @unchecked Sendable {
     return outcome
   }
 
+  /// 永続化しても原因を区別できる安定したコードにする。
+  /// CaptureError.streamFailed は理由まで含める。
+  private static func errorCode(for error: Error) -> String {
+    if let speechError = error as? SpeechTranscriptionError {
+      switch speechError {
+      case .recognizerUnavailable:
+        return "speechRecognizerUnavailable"
+      case .onDeviceRecognitionUnavailable:
+        return "onDeviceRecognitionUnavailable"
+      case .audioFormatUnavailable:
+        return "audioFormatUnavailable"
+      }
+    }
+    if let captureError = error as? CaptureError {
+      switch captureError {
+      case .streamFailed(let reason):
+        return "streamFailed:\(reason)"
+      case .permissionDenied(let permission):
+        return "permissionDenied:\(permission.rawValue)"
+      case .notConnected:
+        return "notConnected"
+      case .notStreaming:
+        return "notStreaming"
+      case .alreadyConnected:
+        return "alreadyConnected"
+      }
+    }
+    return String(describing: type(of: error))
+  }
+
   private func runJob<T>(
     stage: ProcessingStage,
     segmentID: UUID,
@@ -198,7 +240,9 @@ public final class ProcessingPipeline: @unchecked Sendable {
     var attempt = 0
     while true {
       if Task.isCancelled {
-        job.status = .failed
+        // キャンセルは失敗ではない。再試行予定に戻し、試行回数も増やさない
+        // （バックグラウンド移行などで止めたジョブが終端失敗にならないように）。
+        job.status = .retryScheduled
         job.attempts = attempt
         job.errorCode = "cancelled"
         job.nextRetryAt = nil
@@ -215,8 +259,22 @@ public final class ProcessingPipeline: @unchecked Sendable {
         onJobUpdate?(job)
         return (job, value)
       } catch {
+        if Task.isCancelled || error is CancellationError {
+          job.status = .retryScheduled
+          job.attempts = attempt - 1
+          job.errorCode = "cancelled"
+          job.nextRetryAt = nil
+          onJobUpdate?(job)
+          return (job, nil)
+        }
         job.attempts = attempt
-        job.errorCode = String(describing: type(of: error))
+        job.errorCode = Self.errorCode(for: error)
+        if error is NonRetryableError {
+          job.status = .failed
+          job.nextRetryAt = nil
+          onJobUpdate?(job)
+          return (job, nil)
+        }
         if retryPolicy.canRetry(completedAttempts: attempt) {
           job.status = .retryScheduled
           let delay = retryPolicy.delaySeconds(forAttempt: attempt)

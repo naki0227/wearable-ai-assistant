@@ -62,23 +62,35 @@ public final class FileSessionStore: SessionStoring {
   }
 
   public func loadAll() throws -> [SessionRecord] {
+    try loadAllWithReport().records
+  }
+
+  /// 壊れていて読み飛ばしたファイル名も返す版。読み飛ばし自体は継続するが、
+  /// 呼び出し側がデータ消失に気づけるようにする（Issue #9 の指摘）。
+  public func loadAllWithReport() throws -> (records: [SessionRecord], skippedFileNames: [String]) {
     lock.lock()
     defer { lock.unlock() }
     guard FileManager.default.fileExists(atPath: directory.path) else {
-      return []
+      return ([], [])
     }
     let files = try FileManager.default.contentsOfDirectory(
       at: directory,
       includingPropertiesForKeys: nil
     )
     var records: [SessionRecord] = []
+    var skipped: [String] = []
     for file in files where file.pathExtension == "json" {
       if let data = try? Data(contentsOf: file),
         let record = try? decoder.decode(SessionRecord.self, from: data)
       {
         records.append(record)
+      } else {
+        skipped.append(file.lastPathComponent)
       }
     }
-    return records.sorted { $0.session.startedAtUTC < $1.session.startedAtUTC }
+    return (
+      records.sorted { $0.session.startedAtUTC < $1.session.startedAtUTC },
+      skipped.sorted()
+    )
   }
 }

@@ -90,6 +90,9 @@ private final class AsyncSemaphore: @unchecked Sendable {
   }
 }
 
+/// 音声認識の決定的な失敗は Infrastructure の SpeechTranscriptionError
+/// （NonRetryableError）で表し、パイプラインが無駄な再試行をしないようにする。
+
 /// SFSpeechRecognizer による文字起こしアダプタ（コンパイル検証済み・実機未検証）。
 ///
 /// 計画書の方針に従い、認識は端末内で必須とし、クラウドへは送らない
@@ -116,10 +119,10 @@ final class SpeechTranscriberAdapter: Transcribing {
       return Transcript(segmentID: segmentID, segments: [])
     }
     guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else {
-      throw CaptureError.streamFailed(reason: "speechRecognizerUnavailable")
+      throw SpeechTranscriptionError.recognizerUnavailable
     }
     guard recognizer.supportsOnDeviceRecognition else {
-      throw CaptureError.streamFailed(reason: "onDeviceRecognitionUnavailable")
+      throw SpeechTranscriptionError.onDeviceRecognitionUnavailable
     }
     let wavURL = FileManager.default.temporaryDirectory
       .appendingPathComponent("lifelog-transcribe-\(segmentID.uuidString)-\(UUID().uuidString).wav")
@@ -136,6 +139,8 @@ final class SpeechTranscriberAdapter: Transcribing {
       }
       group.addTask {
         try await Task.sleep(nanoseconds: self.timeoutSeconds * 1_000_000_000)
+        // タイムアウトは一時的な負荷でも起こるため、意図的に再試行可能のままにする
+        // （上限は RetryPolicy が決める）。
         throw CaptureError.streamFailed(reason: "speechTimeout")
       }
       do {
@@ -190,7 +195,7 @@ final class SpeechTranscriberAdapter: Transcribing {
         interleaved: true
       )
     else {
-      throw CaptureError.streamFailed(reason: "audioFormatUnavailable")
+      throw SpeechTranscriptionError.audioFormatUnavailable
     }
     let file = try AVAudioFile(forWriting: url, settings: format.settings)
     let bytesPerFrame = MemoryLayout<Int16>.size * Int(channels)
@@ -198,7 +203,7 @@ final class SpeechTranscriberAdapter: Transcribing {
     guard frameCount > 0,
       let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount)
     else {
-      throw CaptureError.streamFailed(reason: "audioBufferUnavailable")
+      throw SpeechTranscriptionError.audioFormatUnavailable
     }
     buffer.frameLength = frameCount
     if let channelData = buffer.int16ChannelData {

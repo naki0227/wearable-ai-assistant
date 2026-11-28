@@ -33,3 +33,4 @@
 - [未着手] Google Cloud OAuth クライアント作成・Drive API 有効化
 - [未着手] Meta Wearables Developer Center でのプロジェクト登録
 - [未着手] CI の swift-format lint 必須化（整形ベースライン確定後）と actions/checkout の SHA ピン（レビュー指摘 #11、2026-11-28）
+- [未着手] レビューフォローアップ残件: 状態照会自体の失敗時の扱い、音声変換バッファ容量のレート比計算、jitter の実注入、loadAllWithReport のプロトコル化（PR #17 レビュー由来）
