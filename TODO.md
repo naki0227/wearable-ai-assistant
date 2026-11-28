@@ -12,7 +12,7 @@
   - [未着手] swift-format lint の必須化（整形ベースライン確定後）
   - [保留] Xcode アプリプロジェクト作成（ローカル Xcode 環境が必要。ADR-006）
   - [要確認] main のブランチ保護（必須チェック・force push 防止）。アカウント権限制約があれば報告する
-- [未着手] PR 02: Domain / UseCase、Session / Segment、ローカル永続化、Fake、復旧
+- [進行中] PR 02: Domain / UseCase、Session / Segment、ローカル永続化、Fake、復旧（実装済み・CI 確認待ち）
 - [未着手] PR 03: iPhone 音声 / カメラ、ファイル入力、区間 writer、履歴 / 記録 UI
 - [未着手] PR 04: Meta DAT adapter、公式 Mock Device Kit、接続 / 入力 / ストリーム
 - [未着手] PR 05: Speech / Vision / Foundation Models、要約、TTS、ローカル検索
