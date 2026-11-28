@@ -42,7 +42,7 @@ struct HistoryView: View {
       }
     }
     .navigationTitle("履歴")
-    .task {
+    .onAppear {
       load()
     }
     .refreshable {

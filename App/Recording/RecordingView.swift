@@ -32,9 +32,14 @@ final class RecordingViewModel: ObservableObject {
       if source == .iPhone {
         let granted: Bool
         if usesIPhoneCamera {
-          granted =
-            AVCaptureDevice.authorizationStatus(for: .video) == .authorized
-            || await AVCaptureDevice.requestAccess(for: .video)
+          switch AVCaptureDevice.authorizationStatus(for: .video) {
+          case .authorized:
+            granted = true
+          case .notDetermined:
+            granted = await AVCaptureDevice.requestAccess(for: .video)
+          default:
+            granted = false
+          }
         } else {
           granted = await AVAudioApplication.requestRecordPermission()
         }
@@ -49,19 +54,22 @@ final class RecordingViewModel: ObservableObject {
 
   func start() {
     let sessionID = UUID()
-    let newAdapter: CaptureAdapter =
-      source == .iPhone
-      ? (usesIPhoneCamera ? PhoneCameraCaptureAdapter() : PhoneAudioCaptureAdapter())
-      : FakeCaptureAdapter()
+    let newAdapter: CaptureAdapter
+    if source == .iPhone {
+      newAdapter =
+        usesIPhoneCamera ? PhoneCameraCaptureAdapter() : PhoneAudioCaptureAdapter()
+    } else {
+      newAdapter = FakeCaptureAdapter()
+    }
     let isAudio = mode == .audioOnly
     let writer = FileSegmentWriter(
       sessionID: sessionID,
       directory: documentsDirectory.appendingPathComponent(
         "LifeLog/\(sessionID.uuidString)"),
       kind: usesIPhoneCamera ? .frame : (isAudio ? .audio : .other),
-      fileExtension: usesIPhoneCamera ? "jpg" : (isAudio ? "pcm" : "bin"),
+      fileExtension: usesIPhoneCamera ? "frames" : (isAudio ? "pcm" : "bin"),
       mimeType: usesIPhoneCamera
-        ? "image/jpeg" : (isAudio ? "audio/L16" : "application/octet-stream")
+        ? "application/x-lifelog-frames" : (isAudio ? "audio/L16" : "application/octet-stream")
     )
     let store = FileSessionStore(
       directory: documentsDirectory.appendingPathComponent("LifeLog/index"))
@@ -140,6 +148,13 @@ struct RecordingView: View {
           }
         }
         .disabled(viewModel.isRecording)
+        if viewModel.source == .iPhone
+          && (viewModel.mode == .continuousVideo || viewModel.mode == .phoneOnly)
+        {
+          Text("映像はフレームストリーム形式（JPEG 列・音声なし）で記録されます")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        }
         if viewModel.source == .iPhone
           && viewModel.mode != .audioOnly
           && viewModel.mode != .continuousVideo
