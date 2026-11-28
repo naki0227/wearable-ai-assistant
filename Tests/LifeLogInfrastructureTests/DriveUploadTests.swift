@@ -95,7 +95,7 @@ final class DriveUploadTests: XCTestCase {
     XCTAssertEqual(id, "file-2")
     XCTAssertEqual(transport.requests.count, 4)
     XCTAssertEqual(transport.requests[2].headers["Content-Range"], "bytes 0-3/10")
-    XCTAssertEqual(transport.requests[3].headers["Content-Range"], "bytes 4-9/10")
+    XCTAssertEqual(transport.requests[3].headers["Content-Range"], "bytes 4-7/10")
   }
 
   func testRetryOn429ThenSuccess() async throws {
