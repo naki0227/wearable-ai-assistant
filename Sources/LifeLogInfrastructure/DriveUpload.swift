@@ -59,10 +59,14 @@ public enum DriveUploadError: Error, Equatable, Sendable {
 /// iOS 独自の resume 仕組みとは混同しない。
 /// 重複作成対策として appProperties の一意キーで事前にサーバ照合する。
 public struct DriveUploadClient: Sendable {
+  /// Google の仕様で、最終チャンク以外は 256 KiB の倍数でなければならない。
+  public static let chunkGranularity = 256 * 1024
+
   private let transport: HTTPTransport
   private let retryPolicy: RetryPolicy
   private let chunkSize: Int
   private let sleep: (Double) async -> Void
+  private let jitterFactor: @Sendable () -> Double
 
   public init(
     transport: HTTPTransport,
@@ -71,12 +75,22 @@ public struct DriveUploadClient: Sendable {
     sleep: @escaping (Double) async -> Void = { seconds in
       // 既定は実際に待つ。テストでは記録用に差し替える。
       try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
-    }
+    },
+    jitterFactor: @escaping @Sendable () -> Double = { 1.0 }
   ) {
     self.transport = transport
     self.retryPolicy = retryPolicy
-    self.chunkSize = chunkSize
+    self.chunkSize = Self.validatedChunkSize(chunkSize)
     self.sleep = sleep
+    self.jitterFactor = jitterFactor
+  }
+
+  /// チャンクサイズの検証。256 KiB 以上の指定は倍数へ切り上げる。
+  /// それ未満は Mock テスト用の小さいチャンクとして、そのまま通す。
+  static func validatedChunkSize(_ requested: Int) -> Int {
+    guard requested >= chunkGranularity else { return max(1, requested) }
+    let remainder = requested % chunkGranularity
+    return remainder == 0 ? requested : requested + (chunkGranularity - remainder)
   }
 
   /// appProperties の一意キー名。
@@ -182,17 +196,37 @@ public struct DriveUploadClient: Sendable {
       let end = min(offset + chunkSize, total)
       let chunk = total == 0 ? Data() : data.subdata(in: offset..<end)
       let range = total == 0 ? "bytes */0" : "bytes \(offset)-\(end - 1)/\(total)"
-      let response = try await transport.send(
-        HTTPRequest(
-          method: "PUT",
-          url: sessionURI,
-          headers: [
-            "Content-Length": String(chunk.count),
-            "Content-Range": range,
-          ],
-          body: chunk
+      let response: HTTPResponse
+      do {
+        response = try await transport.send(
+          HTTPRequest(
+            method: "PUT",
+            url: sessionURI,
+            headers: [
+              "Content-Length": String(chunk.count),
+              "Content-Range": range,
+            ],
+            body: chunk
+          )
         )
-      )
+      } catch {
+        // 通信エラー: 応答が無いため、サーバがどこまで受けたか照会してから
+        // 再試行する（届いているのに送り直すと位置がずれる）。
+        if error is CancellationError { throw error }
+        switch try await queryServerOffset(sessionURI: sessionURI, total: total) {
+        case .completed(let fileID):
+          return fileID
+        case .offset(let serverOffset):
+          offset = serverOffset
+        }
+        attempt += 1
+        guard retryPolicy.canRetry(completedAttempts: attempt) else {
+          throw error
+        }
+        await sleep(
+          retryPolicy.delaySeconds(forAttempt: attempt, jitterFactor: jitterFactor()))
+        continue
+      }
       switch response.statusCode {
       case 200, 201:
         return try parseFileID(response)
@@ -247,7 +281,8 @@ public struct DriveUploadClient: Sendable {
           guard retryPolicy.canRetry(completedAttempts: attempt) else {
             throw DriveUploadError.httpStatus(response.statusCode)
           }
-          await sleep(retryPolicy.delaySeconds(forAttempt: attempt))
+          await sleep(
+            retryPolicy.delaySeconds(forAttempt: attempt, jitterFactor: jitterFactor()))
           continue
         }
         try validateAuth(response)
@@ -335,13 +370,28 @@ public struct DriveUploadClient: Sendable {
   func sendWithRetry(_ request: HTTPRequest) async throws -> HTTPResponse {
     var attempt = 0
     while true {
-      let response = try await transport.send(request)
+      let response: HTTPResponse
+      do {
+        response = try await transport.send(request)
+      } catch {
+        // 通信エラー（タイムアウト・接続断）も再試行対象にする。
+        // モバイルでは最もよく起きる失敗で、応答ステータスでは表れない。
+        if error is CancellationError { throw error }
+        attempt += 1
+        guard retryPolicy.canRetry(completedAttempts: attempt) else {
+          throw error
+        }
+        await sleep(
+          retryPolicy.delaySeconds(forAttempt: attempt, jitterFactor: jitterFactor()))
+        continue
+      }
       if isRetryableResponse(response) {
         attempt += 1
         guard retryPolicy.canRetry(completedAttempts: attempt) else {
           throw DriveUploadError.httpStatus(response.statusCode)
         }
-        await sleep(retryPolicy.delaySeconds(forAttempt: attempt))
+        await sleep(
+          retryPolicy.delaySeconds(forAttempt: attempt, jitterFactor: jitterFactor()))
         continue
       }
       try validateAuth(response)

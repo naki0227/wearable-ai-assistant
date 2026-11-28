@@ -69,3 +69,24 @@ final class SessionStoreTests: XCTestCase {
     XCTAssertEqual(try store.loadAll(), [])
   }
 }
+
+extension SessionStoreTests {
+  func testLoadAllWithReportListsSkippedFiles() throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("lifelog-store-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = FileSessionStore(directory: directory)
+    let record = SessionRecord(
+      session: RecordingSession(
+        id: UUID(), startedAtUTC: Date(timeIntervalSince1970: 1_700_000_000),
+        mode: .audioOnly, captureSource: .mock, state: .finalized, policyVersion: 1),
+      segments: []
+    )
+    try store.save(record)
+    try Data("not json".utf8).write(
+      to: directory.appendingPathComponent("broken.json"))
+    let report = try store.loadAllWithReport()
+    XCTAssertEqual(report.records.count, 1)
+    XCTAssertEqual(report.skippedFileNames, ["broken.json"])
+  }
+}

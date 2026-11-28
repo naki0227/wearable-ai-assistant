@@ -415,3 +415,73 @@ extension DriveUploadTests {
     }
   }
 }
+
+private struct ThrowingTransport: HTTPTransport {
+  var responses: [Result<HTTPResponse, Error>]
+  final class Counter: @unchecked Sendable {
+    var count = 0
+  }
+  var counter = Counter()
+
+  struct StubNetworkError: Error {}
+
+  func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+    let index = min(counter.count, responses.count - 1)
+    counter.count += 1
+    return try responses[index].get()
+  }
+}
+
+extension DriveUploadTests {
+  func testTransportErrorOnFindIsRetried() async throws {
+    let transport = ThrowingTransport(responses: [
+      .failure(ThrowingTransport.StubNetworkError()),
+      .success(emptySearch()),
+      .success(sessionCreated()),
+      .success(json(#"{"id": "file-net"}"#, status: 200)),
+    ])
+    var delays: [Double] = []
+    let client = DriveUploadClient(
+      transport: transport, chunkSize: 4, sleep: { delays.append($0) })
+    let id = try await client.uploadFile(
+      name: "video.mp4",
+      parentID: nil,
+      mimeType: "video/mp4",
+      data: Data("0123".utf8),
+      artifactID: artifactID, policy: allowedPolicy, sharingApproved: true
+    )
+    XCTAssertEqual(id, "file-net")
+    XCTAssertEqual(delays, [2])
+  }
+
+  func testTransportErrorOnChunkReconcilesAndRetries() async throws {
+    let transport = ThrowingTransport(responses: [
+      .success(emptySearch()),
+      .success(sessionCreated()),
+      .failure(ThrowingTransport.StubNetworkError()),
+      .success(HTTPResponse(statusCode: 308, headers: ["Range": "bytes=0-3"])),
+      .success(json(#"{"id": "file-net2"}"#, status: 200)),
+    ])
+    let client = DriveUploadClient(
+      transport: transport, chunkSize: 4, sleep: { _ in })
+    let id = try await client.uploadFile(
+      name: "video.mp4",
+      parentID: nil,
+      mimeType: "video/mp4",
+      data: Data("0123456789".utf8),
+      artifactID: artifactID, policy: allowedPolicy, sharingApproved: true
+    )
+    XCTAssertEqual(id, "file-net2")
+    XCTAssertEqual(transport.counter.count, 5)
+  }
+
+  func testChunkSizeValidation() {
+    XCTAssertEqual(DriveUploadClient.validatedChunkSize(4), 4)
+    XCTAssertEqual(
+      DriveUploadClient.validatedChunkSize(256 * 1024), 256 * 1024)
+    XCTAssertEqual(
+      DriveUploadClient.validatedChunkSize(256 * 1024 + 1), 512 * 1024)
+    XCTAssertEqual(
+      DriveUploadClient.validatedChunkSize(8 * 1024 * 1024), 8 * 1024 * 1024)
+  }
+}
