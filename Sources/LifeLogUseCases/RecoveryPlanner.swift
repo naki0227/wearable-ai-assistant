@@ -1,3 +1,4 @@
+import Foundation
 import LifeLogDomain
 
 /// 起動時復旧の結果。何をどう直したかを actions に残し、無言で状態を変えない。
@@ -27,15 +28,28 @@ public enum RecoveryPlanner {
     sessions: [RecordingSession],
     segments: [Segment],
     jobs: [ProcessingJob],
-    retryPolicy: RetryPolicy = RetryPolicy()
+    retryPolicy: RetryPolicy = RetryPolicy(),
+    now: Date
   ) -> RecoveryOutcome {
     var actions: [String] = []
 
     let recoveredSessions = sessions.map { session -> RecordingSession in
       switch session.state {
-      case .starting, .recording, .stopping:
+      case .recording:
+        // 正規の遷移が使えるものは状態機械を通し、終了時刻の不変条件を保つ。
+        if let transitioned = try? SessionStateMachine.transition(
+          session, to: .interrupted, at: now)
+        {
+          actions.append("session \(session.id) marked interrupted")
+          return transitioned
+        }
+        return session
+      case .starting, .stopping:
+        // 状態機械では .interrupted への遷移が定義されていない状態。
+        // 復旧専用の直接修正として、終了時刻も併せて埋める。
         var copy = session
         copy.state = .interrupted
+        copy.endedAtUTC = now
         actions.append("session \(session.id) marked interrupted")
         return copy
       default:
@@ -61,10 +75,13 @@ public enum RecoveryPlanner {
         var copy = job
         if retryPolicy.canRetry(completedAttempts: job.attempts) {
           copy.status = .retryScheduled
+          copy.nextRetryAt = now.addingTimeInterval(
+            retryPolicy.delaySeconds(forAttempt: job.attempts + 1))
           actions.append("job \(job.id) rescheduled")
         } else {
           copy.status = .failed
           copy.errorCode = "retryLimitExceeded"
+          copy.nextRetryAt = nil
           actions.append("job \(job.id) failed: retry limit exceeded")
         }
         return copy

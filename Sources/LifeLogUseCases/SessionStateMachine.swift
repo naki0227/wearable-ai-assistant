@@ -35,6 +35,10 @@ public enum SessionStateMachine {
     if next == .finalized || next == .interrupted || next == .failed {
       copy.endedAtUTC = timestamp
     }
+    if next == .starting || next == .recording {
+      // 中断からの再開などで、記録中に終了時刻が残らないようにする。
+      copy.endedAtUTC = nil
+    }
     return copy
   }
 

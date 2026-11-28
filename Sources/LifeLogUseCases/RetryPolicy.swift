@@ -15,15 +15,17 @@ public struct RetryPolicy: Equatable, Sendable {
     self.maxDelaySeconds = maxDelaySeconds
   }
 
-  /// 試行回数（1 始まり）に対する遅延秒。cap を超えない。
+  /// 試行回数（1 始まり）に対する遅延秒。jitter を掛けた後も cap を超えない。
+  /// jitterFactor は 0〜1.5 に丸めてから使う（負数や過大な係数で壊れないように）。
   public func delaySeconds(forAttempt attempt: Int, jitterFactor: Double = 1.0) -> Double {
-    guard attempt >= 1 else { return baseDelaySeconds * jitterFactor }
+    let jitter = min(max(jitterFactor, 0), 1.5)
+    guard attempt >= 1 else { return min(baseDelaySeconds * jitter, maxDelaySeconds) }
     var delay = baseDelaySeconds
     for _ in 1..<attempt {
       delay *= 2
       if delay >= maxDelaySeconds { break }
     }
-    return min(delay, maxDelaySeconds) * jitterFactor
+    return min(min(delay, maxDelaySeconds) * jitter, maxDelaySeconds)
   }
 
   /// これ以上再試行できるか（attempts は完了した試行回数）。

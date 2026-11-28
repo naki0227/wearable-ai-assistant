@@ -144,15 +144,20 @@ final class UseCasesTests: XCTestCase {
       status: .running,
       attempts: 1
     )
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
     let outcome = RecoveryPlanner.recover(
       sessions: [session],
       segments: [segment],
-      jobs: [job]
+      jobs: [job],
+      now: now
     )
     XCTAssertEqual(outcome.sessions.first?.state, .interrupted)
+    XCTAssertEqual(outcome.sessions.first?.endedAtUTC, now)
     XCTAssertEqual(outcome.segments.first?.status, .interrupted)
     XCTAssertEqual(outcome.segments.first?.gapReason, "appTerminated")
     XCTAssertEqual(outcome.jobs.first?.status, .retryScheduled)
+    XCTAssertEqual(
+      outcome.jobs.first?.nextRetryAt, now.addingTimeInterval(4))
     XCTAssertEqual(outcome.actions.count, 3)
   }
 
@@ -164,8 +169,27 @@ final class UseCasesTests: XCTestCase {
       status: .running,
       attempts: 5
     )
-    let outcome = RecoveryPlanner.recover(sessions: [], segments: [], jobs: [job])
+    let outcome = RecoveryPlanner.recover(
+      sessions: [], segments: [], jobs: [job],
+      now: Date(timeIntervalSince1970: 1_700_000_000))
     XCTAssertEqual(outcome.jobs.first?.status, .failed)
     XCTAssertEqual(outcome.jobs.first?.errorCode, "retryLimitExceeded")
+    XCTAssertNil(outcome.jobs.first?.nextRetryAt)
+  }
+
+  func testRetryPolicyJitterNeverExceedsCap() {
+    let policy = RetryPolicy(maxAttempts: 5, baseDelaySeconds: 2, maxDelaySeconds: 300)
+    XCTAssertEqual(policy.delaySeconds(forAttempt: 20, jitterFactor: 1.5), 300)
+    XCTAssertEqual(policy.delaySeconds(forAttempt: 1, jitterFactor: -1), 0)
+  }
+
+  func testResumeFromInterruptedClearsEndedAt() throws {
+    let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+    var session = makeSession(state: .recording)
+    session = try SessionStateMachine.transition(session, to: .interrupted, at: t0)
+    XCTAssertEqual(session.endedAtUTC, t0)
+    session = try SessionStateMachine.transition(
+      session, to: .starting, at: t0.addingTimeInterval(60))
+    XCTAssertNil(session.endedAtUTC)
   }
 }

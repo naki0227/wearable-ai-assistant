@@ -30,6 +30,8 @@ public enum CaptureError: Error, Equatable, Sendable {
 
 /// 記録入力の境界（ADR-002）。Meta DAT / iPhone / Mock の実装がこの背後に並ぶ。
 /// 実装はイベントを handler へ同期的に届ける。順序は発行順を保証すること。
+/// 実装はどのスレッドから呼ばれても安全でなければならない（実アダプタは
+/// キャプチャキュー等の別スレッドからイベントを配送するため）。
 public protocol CaptureAdapter: AnyObject {
   var isConnected: Bool { get }
   var isStreaming: Bool { get }
@@ -70,6 +72,9 @@ public final class FakeCaptureAdapter: CaptureAdapter {
   }
 
   private let configuration: Configuration
+  /// 状態とハンドラは再帰ロックで保護する（イベント配送中にハンドラが
+  /// アダプタを再入してもデッドロックしないように再帰型を使う）。
+  private let lock = NSRecursiveLock()
   private var handlers: [(CaptureEvent) -> Void] = []
   private var dataHandler: ((Data) -> Void)?
   private var frameSequence = 0
@@ -81,10 +86,14 @@ public final class FakeCaptureAdapter: CaptureAdapter {
   }
 
   public func addEventHandler(_ handler: @escaping (CaptureEvent) -> Void) {
+    lock.lock()
+    defer { lock.unlock() }
     handlers.append(handler)
   }
 
   public func setDataHandler(_ handler: ((Data) -> Void)?) {
+    lock.lock()
+    defer { lock.unlock() }
     dataHandler = handler
   }
 
@@ -95,12 +104,16 @@ public final class FakeCaptureAdapter: CaptureAdapter {
   }
 
   public func connect() throws {
+    lock.lock()
+    defer { lock.unlock() }
     guard !isConnected else { throw CaptureError.alreadyConnected }
     isConnected = true
     emit(.connected(deviceName: configuration.deviceName))
   }
 
   public func disconnect() {
+    lock.lock()
+    defer { lock.unlock() }
     guard isConnected else { return }
     if isStreaming {
       isStreaming = false
@@ -111,6 +124,8 @@ public final class FakeCaptureAdapter: CaptureAdapter {
   }
 
   public func startStreaming() throws {
+    lock.lock()
+    defer { lock.unlock() }
     guard isConnected else { throw CaptureError.notConnected }
     guard configuration.cameraPermissionGranted else {
       emit(.permissionDenied(.camera))
@@ -125,6 +140,8 @@ public final class FakeCaptureAdapter: CaptureAdapter {
   }
 
   public func stopStreaming() {
+    lock.lock()
+    defer { lock.unlock() }
     guard isStreaming else { return }
     isStreaming = false
     emit(.streamingStopped)
@@ -133,6 +150,8 @@ public final class FakeCaptureAdapter: CaptureAdapter {
   /// ストリーミング中だけフレームを1枚流す。流せたら true。
   @discardableResult
   public func emitFrame(byteCount: Int) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
     guard isStreaming else { return false }
     frameSequence += 1
     emit(.frameReceived(sequence: frameSequence, byteCount: byteCount))
@@ -142,6 +161,8 @@ public final class FakeCaptureAdapter: CaptureAdapter {
   /// 実データ付きでフレームを流す。データハンドラへ渡してからイベントを発行する。
   @discardableResult
   public func emitFrameData(_ data: Data) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
     guard isStreaming else { return false }
     dataHandler?(data)
     frameSequence += 1
@@ -151,6 +172,8 @@ public final class FakeCaptureAdapter: CaptureAdapter {
 
   /// 接続が切れた状況を模擬する（Bluetooth 切断など）。
   public func simulateDisconnect(reason: String) {
+    lock.lock()
+    defer { lock.unlock() }
     guard isConnected else { return }
     isStreaming = false
     isConnected = false
@@ -158,6 +181,8 @@ public final class FakeCaptureAdapter: CaptureAdapter {
   }
 
   public func capturePhoto() throws -> Int {
+    lock.lock()
+    defer { lock.unlock() }
     guard isStreaming else { throw CaptureError.notStreaming }
     emit(.photoCaptured(byteCount: configuration.photoByteCount))
     return configuration.photoByteCount

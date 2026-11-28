@@ -1,5 +1,6 @@
 import XCTest
 
+@testable import LifeLogDomain
 @testable import LifeLogInfrastructure
 
 /// スクリプト化した Mock HTTP トランスポート。リクエストを記録し、
@@ -23,6 +24,7 @@ final class ScriptedTransport: HTTPTransport {
 
 final class DriveUploadTests: XCTestCase {
   private let artifactID = UUID(uuidString: "22222222-3333-4444-5555-666666666666")!
+  private let allowedPolicy = PermissionPolicy(externalSendAllowed: true)
 
   private func json(_ body: String, status: Int = 200, headers: [String: String] = [:])
     -> HTTPResponse
@@ -50,7 +52,7 @@ final class DriveUploadTests: XCTestCase {
       parentID: "folder-1",
       mimeType: "audio/mp4",
       data: Data("hello".utf8),
-      artifactID: artifactID
+      artifactID: artifactID, policy: allowedPolicy, sharingApproved: true
     )
     XCTAssertEqual(id, "file-1")
     XCTAssertEqual(transport.requests.count, 3)
@@ -70,7 +72,7 @@ final class DriveUploadTests: XCTestCase {
       parentID: nil,
       mimeType: "audio/mp4",
       data: Data("hello".utf8),
-      artifactID: artifactID
+      artifactID: artifactID, policy: allowedPolicy, sharingApproved: true
     )
     XCTAssertEqual(id, "existing-9")
     XCTAssertEqual(transport.requests.count, 1)
@@ -90,7 +92,7 @@ final class DriveUploadTests: XCTestCase {
       parentID: nil,
       mimeType: "video/mp4",
       data: data,
-      artifactID: artifactID
+      artifactID: artifactID, policy: allowedPolicy, sharingApproved: true
     )
     XCTAssertEqual(id, "file-2")
     XCTAssertEqual(transport.requests.count, 4)
@@ -116,7 +118,7 @@ final class DriveUploadTests: XCTestCase {
       parentID: nil,
       mimeType: "audio/mp4",
       data: Data("hello".utf8),
-      artifactID: artifactID
+      artifactID: artifactID, policy: allowedPolicy, sharingApproved: true
     )
     XCTAssertEqual(id, "file-3")
     XCTAssertEqual(delays, [2])
@@ -134,7 +136,7 @@ final class DriveUploadTests: XCTestCase {
         parentID: nil,
         mimeType: "audio/mp4",
         data: Data("hello".utf8),
-        artifactID: artifactID
+        artifactID: artifactID, policy: allowedPolicy, sharingApproved: true
       )
       XCTFail("expected unauthorized")
     } catch let error as DriveUploadError {
@@ -158,7 +160,7 @@ final class DriveUploadTests: XCTestCase {
         parentID: nil,
         mimeType: "audio/mp4",
         data: Data("hello".utf8),
-        artifactID: artifactID
+        artifactID: artifactID, policy: allowedPolicy, sharingApproved: true
       )
       XCTFail("expected forbidden")
     } catch let error as DriveUploadError {
@@ -167,5 +169,144 @@ final class DriveUploadTests: XCTestCase {
       XCTFail("unexpected error: \(error)")
     }
     XCTAssertEqual(transport.requests.count, 3)
+  }
+}
+
+extension DriveUploadTests {
+  func testUploadBlockedWithoutApproval() async {
+    let transport = ScriptedTransport(responses: [])
+    let client = DriveUploadClient(transport: transport)
+    do {
+      _ = try await client.uploadFile(
+        name: "audio.m4a",
+        parentID: nil,
+        mimeType: "audio/mp4",
+        data: Data("hello".utf8),
+        artifactID: artifactID,
+        policy: .default,
+        sharingApproved: false
+      )
+      XCTFail("expected uploadNotApproved")
+    } catch let error as LifeLogError {
+      XCTAssertEqual(error, .uploadNotApproved)
+    } catch {
+      XCTFail("unexpected error: \(error)")
+    }
+    XCTAssertEqual(transport.requests.count, 0)
+  }
+
+  func testStalled308ThrowsNoProgress() async {
+    let stalled = HTTPResponse(statusCode: 308, headers: ["Range": "bytes=0-3"])
+    let transport = ScriptedTransport(responses: [
+      emptySearch(),
+      sessionCreated(),
+      stalled,  // PUT 0-3: progress to 4
+      stalled,  // PUT 4-7: no progress
+      stalled,  // offset query: still no progress
+    ])
+    let client = DriveUploadClient(transport: transport, chunkSize: 4)
+    do {
+      _ = try await client.uploadFile(
+        name: "video.mp4",
+        parentID: nil,
+        mimeType: "video/mp4",
+        data: Data("0123456789".utf8),
+        artifactID: artifactID, policy: allowedPolicy, sharingApproved: true
+      )
+      XCTFail("expected noProgress")
+    } catch let error as DriveUploadError {
+      XCTAssertEqual(error, .noProgress)
+    } catch {
+      XCTFail("unexpected error: \(error)")
+    }
+  }
+
+  func testMissingRangeFallsBackToOffsetQuery() async throws {
+    let transport = ScriptedTransport(responses: [
+      emptySearch(),
+      sessionCreated(),
+      HTTPResponse(statusCode: 308),
+      HTTPResponse(statusCode: 308, headers: ["Range": "bytes=0-3"]),
+      json(#"{"id": "file-q"}"#, status: 200),
+    ])
+    let client = DriveUploadClient(transport: transport, chunkSize: 4)
+    let id = try await client.uploadFile(
+      name: "video.mp4",
+      parentID: nil,
+      mimeType: "video/mp4",
+      data: Data("0123456789".utf8),
+      artifactID: artifactID, policy: allowedPolicy, sharingApproved: true
+    )
+    XCTAssertEqual(id, "file-q")
+    XCTAssertEqual(transport.requests[3].headers["Content-Range"], "bytes */10")
+    XCTAssertEqual(transport.requests[4].headers["Content-Range"], "bytes 4-7/10")
+  }
+
+  func testInitiateRetriesOn503() async throws {
+    let transport = ScriptedTransport(responses: [
+      emptySearch(),
+      HTTPResponse(statusCode: 503),
+      sessionCreated(),
+      json(#"{"id": "file-r"}"#, status: 200),
+    ])
+    var delays: [Double] = []
+    let client = DriveUploadClient(
+      transport: transport, chunkSize: 1024, sleep: { delays.append($0) })
+    let id = try await client.uploadFile(
+      name: "audio.m4a",
+      parentID: nil,
+      mimeType: "audio/mp4",
+      data: Data("hello".utf8),
+      artifactID: artifactID, policy: allowedPolicy, sharingApproved: true
+    )
+    XCTAssertEqual(id, "file-r")
+    XCTAssertEqual(delays, [2])
+  }
+
+  func testRateLimited403IsRetried() async throws {
+    let rateLimited = HTTPResponse(
+      statusCode: 403,
+      body: Data(#"{"error": {"errors": [{"reason": "rateLimitExceeded"}]}}"#.utf8)
+    )
+    let transport = ScriptedTransport(responses: [
+      emptySearch(),
+      sessionCreated(),
+      rateLimited,
+      json(#"{"id": "file-rl"}"#, status: 200),
+    ])
+    var delays: [Double] = []
+    let client = DriveUploadClient(
+      transport: transport, chunkSize: 1024, sleep: { delays.append($0) })
+    let id = try await client.uploadFile(
+      name: "audio.m4a",
+      parentID: nil,
+      mimeType: "audio/mp4",
+      data: Data("hello".utf8),
+      artifactID: artifactID, policy: allowedPolicy, sharingApproved: true
+    )
+    XCTAssertEqual(id, "file-rl")
+    XCTAssertEqual(delays, [2])
+  }
+
+  func testDuplicateEntriesThrow() async {
+    let transport = ScriptedTransport(responses: [
+      json(#"{"files": [{"id": "a"}, {"id": "b"}]}"#)
+    ])
+    let client = DriveUploadClient(transport: transport)
+    do {
+      _ = try await client.uploadFile(
+        name: "audio.m4a",
+        parentID: nil,
+        mimeType: "audio/mp4",
+        data: Data("hello".utf8),
+        artifactID: artifactID, policy: allowedPolicy, sharingApproved: true
+      )
+      XCTFail("expected duplicateEntries")
+    } catch let error as DriveUploadError {
+      XCTAssertEqual(error, .duplicateEntries(2))
+    } catch {
+      XCTFail("unexpected error: \(error)")
+    }
+    XCTAssertEqual(transport.requests.count, 1)
   }
 }

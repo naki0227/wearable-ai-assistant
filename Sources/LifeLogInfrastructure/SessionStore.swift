@@ -3,6 +3,8 @@ import LifeLogDomain
 
 /// セッション永続化の境界。本番は SwiftData 等へ差し替え可能にし、
 /// テストと先行実装では InMemory / File の実装を使う。
+/// 実装はどのスレッドから呼ばれても安全でなければならない（キャプチャ系の
+/// コールバックと UI の両方から触るため）。同梱実装はロックで直列化している。
 public protocol SessionStoring {
   func save(_ record: SessionRecord) throws
   func loadAll() throws -> [SessionRecord]
@@ -11,15 +13,20 @@ public protocol SessionStoring {
 /// テスト・Fake 用のインメモリ実装（production の永続化とは分離する）。
 public final class InMemorySessionStore: SessionStoring {
   private var records: [UUID: SessionRecord] = [:]
+  private let lock = NSLock()
 
   public init() {}
 
   public func save(_ record: SessionRecord) throws {
+    lock.lock()
+    defer { lock.unlock() }
     records[record.session.id] = record
   }
 
   public func loadAll() throws -> [SessionRecord] {
-    records.values.sorted { $0.session.startedAtUTC < $1.session.startedAtUTC }
+    lock.lock()
+    defer { lock.unlock() }
+    return records.values.sorted { $0.session.startedAtUTC < $1.session.startedAtUTC }
   }
 }
 
@@ -29,6 +36,7 @@ public final class FileSessionStore: SessionStoring {
   private let directory: URL
   private let encoder: JSONEncoder
   private let decoder: JSONDecoder
+  private let lock = NSLock()
 
   public init(directory: URL) {
     self.directory = directory
@@ -42,6 +50,8 @@ public final class FileSessionStore: SessionStoring {
   }
 
   public func save(_ record: SessionRecord) throws {
+    lock.lock()
+    defer { lock.unlock() }
     try FileManager.default.createDirectory(
       at: directory,
       withIntermediateDirectories: true
@@ -52,6 +62,8 @@ public final class FileSessionStore: SessionStoring {
   }
 
   public func loadAll() throws -> [SessionRecord] {
+    lock.lock()
+    defer { lock.unlock() }
     guard FileManager.default.fileExists(atPath: directory.path) else {
       return []
     }
