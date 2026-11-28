@@ -31,7 +31,7 @@ final class ExtractiveSummarizerTests: XCTestCase {
       transcript([
         "猫が寝ている。",
         "設計の会議をした。",
-        "犬が走っている。",
+        "犬は外で走る。",
         "設計の会議は明日も続く。",
       ]),
       maxSentences: 2

@@ -4,8 +4,6 @@ import XCTest
 
 @testable import LifeLogInfrastructure
 
-private struct StubError: Error {}
-
 final class ProcessingPipelineTests: XCTestCase {
   func testTranscriptionThenSummaryAndVision() async {
     let pipeline = ProcessingPipeline(
@@ -28,7 +26,7 @@ final class ProcessingPipelineTests: XCTestCase {
 
   func testTranscriptionFailureBlocksSummary() async {
     let pipeline = ProcessingPipeline(
-      transcriber: FakeTranscriber(failure: StubError()),
+      transcriber: FakeTranscriber(shouldFail: true),
       retryPolicy: RetryPolicy(maxAttempts: 3),
       sleep: { _ in }
     )
@@ -52,5 +50,26 @@ final class ProcessingPipelineTests: XCTestCase {
     let speaker = RecordingSpeaker()
     try await speaker.speak(text: "要約を読み上げます")
     XCTAssertEqual(speaker.spokenTexts, ["要約を読み上げます"])
+  }
+}
+
+extension ProcessingPipelineTests {
+  func testJobUpdatesExposeRetryScheduled() async {
+    let lock = NSLock()
+    var statuses: [JobStatus] = []
+    let pipeline = ProcessingPipeline(
+      transcriber: FakeTranscriber(shouldFail: true),
+      retryPolicy: RetryPolicy(maxAttempts: 2),
+      sleep: { _ in },
+      onJobUpdate: { job in
+        if job.stage == .transcription {
+          lock.lock()
+          statuses.append(job.status)
+          lock.unlock()
+        }
+      }
+    )
+    _ = await pipeline.processSegment(segmentID: UUID(), audioData: Data([1]))
+    XCTAssertEqual(statuses, [.running, .retryScheduled, .running, .failed])
   }
 }

@@ -38,21 +38,25 @@ public struct ExtractiveSummarizerService: Summarizing {
   }
 }
 
+public enum FakeProcessingError: Error, Sendable {
+  case stub
+}
+
 /// テスト・先行開発用の文字起こし Fake。固定文を1区間として返す。
 /// この Fake の成功は実音声認識の成功ではない（計画書の報告ルール）。
 public struct FakeTranscriber: Transcribing {
   public var text: String
-  public var failure: Error?
+  public var shouldFail: Bool
 
-  public init(text: String = "これはテスト用の文字起こしです。", failure: Error? = nil) {
+  public init(text: String = "これはテスト用の文字起こしです。", shouldFail: Bool = false) {
     self.text = text
-    self.failure = failure
+    self.shouldFail = shouldFail
   }
 
   public func transcribe(segmentID: UUID, audioData: Data, baseOffsetMs: Int64) async throws
     -> Transcript
   {
-    if let failure { throw failure }
+    if shouldFail { throw FakeProcessingError.stub }
     return Transcript(
       segmentID: segmentID,
       segments: [
@@ -79,20 +83,27 @@ public struct FakeVisionObserver: VisionObserving {
 /// 読み上げの記録用 Fake（テスト）。
 public final class RecordingSpeaker: Speaking, @unchecked Sendable {
   private let lock = NSLock()
-  public private(set) var spokenTexts: [String] = []
+  private var _spokenTexts: [String] = []
+
+  public var spokenTexts: [String] {
+    lock.lock()
+    defer { lock.unlock() }
+    return _spokenTexts
+  }
 
   public init() {}
 
   public func speak(text: String) async throws {
     lock.lock()
-    spokenTexts.append(text)
+    _spokenTexts.append(text)
     lock.unlock()
   }
 }
 
 /// 処理パイプライン。1セグメントについて 文字起こし → 要約、画像観測 を
 /// ジョブとして実行し、再試行ポリシーに従って失敗を扱う。
-/// ジョブの最終状態と成果物を返す。永続化は呼び出し側の責務。
+/// ジョブの最終状態と成果物を返す。途中状態（retryScheduled を含む）は
+/// onJobUpdate で都度通知するので、永続化と復旧は呼び出し側がそれで行う。
 public final class ProcessingPipeline: @unchecked Sendable {
   public struct Outcome: Sendable {
     public var jobs: [ProcessingJob]
