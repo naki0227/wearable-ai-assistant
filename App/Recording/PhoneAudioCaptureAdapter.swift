@@ -1,7 +1,8 @@
 // iPhone 内蔵マイクの音声アダプタ（PR 03）。
 // AVAudioEngine の入力タップから受けた音声を、AVAudioConverter で
 // mono / Int16 PCM（宣言どおり audio/L16）へ変換してチャンクとして流す。
-// サンプルレートは入力のまま（形式情報の manifest 保存は PR 05 で扱う）。
+// 出力形式はパイプライン標準の 16 kHz / mono / Int16 PCM に統一する
+// （SpeechTranscriberAdapter の想定と一致させる。入力レートからは再サンプルする）。
 // マイク権限の要求は呼び出し側（RecordingView）が開始前に行い、
 // ここでは拒否済みの場合に開始を弾く。変換できない形式は無言で捨てず、
 // streamFailed イベントと型付きエラーで表面化させる。
@@ -64,7 +65,7 @@ final class PhoneAudioCaptureAdapter: CaptureAdapter {
     guard
       let target = AVAudioFormat(
         commonFormat: .pcmFormatInt16,
-        sampleRate: inputFormat.sampleRate,
+        sampleRate: 16_000,
         channels: 1,
         interleaved: true
       ),

@@ -90,6 +90,13 @@ private final class AsyncSemaphore: @unchecked Sendable {
   }
 }
 
+/// 音声認識アダプタ固有のエラー。待っても直らない失敗は NonRetryableError に
+/// して、パイプラインが無駄な再試行をしないようにする。
+enum SpeechTranscriptionError: Error, NonRetryableError {
+  case recognizerUnavailable
+  case onDeviceRecognitionUnavailable
+}
+
 /// SFSpeechRecognizer による文字起こしアダプタ（コンパイル検証済み・実機未検証）。
 ///
 /// 計画書の方針に従い、認識は端末内で必須とし、クラウドへは送らない
@@ -116,10 +123,10 @@ final class SpeechTranscriberAdapter: Transcribing {
       return Transcript(segmentID: segmentID, segments: [])
     }
     guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else {
-      throw CaptureError.streamFailed(reason: "speechRecognizerUnavailable")
+      throw SpeechTranscriptionError.recognizerUnavailable
     }
     guard recognizer.supportsOnDeviceRecognition else {
-      throw CaptureError.streamFailed(reason: "onDeviceRecognitionUnavailable")
+      throw SpeechTranscriptionError.onDeviceRecognitionUnavailable
     }
     let wavURL = FileManager.default.temporaryDirectory
       .appendingPathComponent("lifelog-transcribe-\(segmentID.uuidString)-\(UUID().uuidString).wav")
