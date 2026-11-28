@@ -16,7 +16,7 @@
 - [未着手] PR 03: iPhone 音声 / カメラ、ファイル入力、区間 writer、履歴 / 記録 UI
 - [未着手] PR 04: Meta DAT adapter、公式 Mock Device Kit、接続 / 入力 / ストリーム
 - [未着手] PR 05: Speech / Vision / Foundation Models、要約、TTS、ローカル検索
-- [未着手] PR 06: Google 認証、Drive 同期、再開・重複排除、同期 UI
+- [進行中] PR 06: Google 認証、Drive 同期、再開・重複排除、同期 UI（resumable upload と Mock HTTP 異常系は先行実装済み・CI 確認待ち。OAuth と実同期はアカウント設定待ち）
 - [未着手] PR 07: 日次出力、承認画面、定期実行プロンプト、Vault 候補生成 / 手動差分
 - [未着手] PR 08: 実機前の E2E、性能 / アクセシビリティ / セキュリティ、docs 整備
 - [未着手] PR 09: Ray-Ban 実機到着後の検証と修正（`docs/hardware-validation.md`）
