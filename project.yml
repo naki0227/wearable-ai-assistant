@@ -1,0 +1,30 @@
+# XcodeGen のプロジェクト定義。WearableLifeLog.xcodeproj は生成物であり、
+# リポジトリには含めない（.gitignore 済み）。生成とアプリのビルド確認は CI で行う。
+# ローカルでは `xcodegen generate` で同じプロジェクトが再現できる。
+name: WearableLifeLog
+options:
+  deploymentTarget:
+    iOS: "17.2"
+packages:
+  WearableLifeLogCore:
+    path: .
+targets:
+  WearableLifeLog:
+    type: application
+    platform: iOS
+    sources:
+      - App
+    dependencies:
+      - package: WearableLifeLogCore
+        product: WearableLifeLogCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.enludus.wearablelifelog
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchStoryboardName: ""
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.1.0"
