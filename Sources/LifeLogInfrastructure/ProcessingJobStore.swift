@@ -23,12 +23,33 @@ public final class FileProcessingJobStore: ProcessingJobStoring, @unchecked Send
 
   public init(directory: URL) {
     self.directory = directory
+    // nextRetryAt の小数秒を落とさないよう、小数秒付き ISO8601 で往復させる
+    // （.iso8601 戦略は小数秒を書かず、最大1秒弱早く due になる）。
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     let encoder = JSONEncoder()
-    encoder.dateEncodingStrategy = .iso8601
+    encoder.dateEncodingStrategy = .custom { date, encoder in
+      var container = encoder.singleValueContainer()
+      try container.encode(formatter.string(from: date))
+    }
     encoder.outputFormatting = [.sortedKeys]
     self.encoder = encoder
     let decoder = JSONDecoder()
-    decoder.dateDecodingStrategy = .iso8601
+    decoder.dateDecodingStrategy = .custom { decoder in
+      let container = try decoder.singleValueContainer()
+      let text = try container.decode(String.self)
+      if let date = formatter.date(from: text) {
+        return date
+      }
+      // 小数秒なしで書かれた既存ファイルも読めるようにする。
+      let plain = ISO8601DateFormatter()
+      plain.formatOptions = [.withInternetDateTime]
+      if let date = plain.date(from: text) {
+        return date
+      }
+      throw DecodingError.dataCorruptedError(
+        in: container, debugDescription: "不正な日時: \(text)")
+    }
     self.decoder = decoder
   }
 
@@ -58,7 +79,17 @@ public final class FileProcessingJobStore: ProcessingJobStoring, @unchecked Send
   private func loadJobsUnlocked() throws -> [ProcessingJob] {
     guard FileManager.default.fileExists(atPath: jobsFile.path) else { return [] }
     let data = try Data(contentsOf: jobsFile)
-    return try decoder.decode([ProcessingJob].self, from: data)
+    do {
+      return try decoder.decode([ProcessingJob].self, from: data)
+    } catch {
+      // 壊れた jobs.json を抱えたままだと、以後の保存（先に load する）まで
+      // すべて失敗してジョブ更新が無言で失われる。壊れたファイルは退避し、
+      // 空から再開する（FileSessionStore の「壊れたファイルは読み飛ばす」方針に合わせる）。
+      let aside = directory.appendingPathComponent("jobs-corrupt.json")
+      try? FileManager.default.removeItem(at: aside)
+      try? FileManager.default.moveItem(at: jobsFile, to: aside)
+      return []
+    }
   }
 
   public func saveTranscript(_ transcript: Transcript) throws {

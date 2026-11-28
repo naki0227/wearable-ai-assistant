@@ -74,6 +74,47 @@ final class SegmentInputLoaderTests: XCTestCase {
     XCTAssertNil(try loader.loadInput(segmentID: UUID()))
   }
 
+  func testEmptySegmentFileIsTreatedAsNoData() throws {
+    let segment = makeSegment()
+    let sessionID = try saveRecord(segment: segment)
+    try writeSegmentFile(sessionID: sessionID, name: "segment-000.pcm", data: Data())
+    let input = try loader.loadInput(segmentID: segment.id)
+    XCTAssertNil(input?.audioData)
+  }
+
+  func testLoadsFramesViaLoadInput() throws {
+    let segment = makeSegment()
+    let sessionID = try saveRecord(segment: segment)
+    let jpeg1 = Data([0xFF, 0xD8, 0x01, 0xFF, 0xD9])
+    let jpeg2 = Data([0xFF, 0xD8, 0x02, 0xFF, 0xD9])
+    try writeSegmentFile(
+      sessionID: sessionID, name: "segment-000.frames", data: jpeg1 + jpeg2)
+    let input = try loader.loadInput(segmentID: segment.id)
+    XCTAssertEqual(input?.frameDataList, [jpeg1, jpeg2])
+  }
+
+  func testSameSequenceInAnotherSessionIsNotPickedUp() throws {
+    let segment = makeSegment()
+    let otherSegment = makeSegment()
+    let sessionID = try saveRecord(segment: segment)
+    let otherSessionID = try saveRecord(segment: otherSegment)
+    // 別セッションの同 sequence ファイルだけが存在する状態。
+    try writeSegmentFile(
+      sessionID: otherSessionID, name: "segment-000.pcm", data: Data([9, 9]))
+    _ = sessionID
+    let input = try loader.loadInput(segmentID: segment.id)
+    XCTAssertNil(input?.audioData)
+  }
+
+  func testRecordWithoutFileReturnsInputWithoutMedia() throws {
+    let segment = makeSegment(startOffsetMs: 42)
+    _ = try saveRecord(segment: segment)
+    let input = try loader.loadInput(segmentID: segment.id)
+    XCTAssertNotNil(input)
+    XCTAssertNil(input?.audioData)
+    XCTAssertEqual(input?.baseOffsetMs, 42)
+  }
+
   func testSplitsJPEGContainer() {
     let jpeg1 = Data([0xFF, 0xD8, 0x01, 0xFF, 0xD9])
     let jpeg2 = Data([0xFF, 0xD8, 0x02, 0x03, 0xFF, 0xD9])

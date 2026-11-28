@@ -48,6 +48,27 @@ final class ProcessingJobStoreTests: XCTestCase {
     XCTAssertEqual(try store.loadJobs(), [])
   }
 
+  func testFractionalSecondsSurviveRoundTrip() throws {
+    var job = makeJob()
+    job.nextRetryAt = Date(timeIntervalSince1970: 1_000.5)
+    try store.saveJob(job)
+    let loaded = try store.loadJobs().first
+    XCTAssertEqual(loaded?.nextRetryAt?.timeIntervalSince1970 ?? 0, 1_000.5, accuracy: 0.001)
+  }
+
+  func testCorruptJobsFileIsSetAsideAndStoreRecovers() throws {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try Data("not json".utf8).write(to: directory.appendingPathComponent("jobs.json"))
+    XCTAssertEqual(try store.loadJobs(), [])
+    XCTAssertTrue(
+      FileManager.default.fileExists(
+        atPath: directory.appendingPathComponent("jobs-corrupt.json").path))
+    // 退避後は通常どおり保存できる。
+    let job = makeJob()
+    try store.saveJob(job)
+    XCTAssertEqual(try store.loadJobs(), [job])
+  }
+
   func testTranscriptRoundTripAndMissing() throws {
     let segmentID = UUID()
     XCTAssertNil(try store.loadTranscript(segmentID: segmentID))

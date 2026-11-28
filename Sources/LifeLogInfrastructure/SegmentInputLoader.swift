@@ -35,15 +35,20 @@ public struct SegmentInputLoader: Sendable {
       input.transcript = try jobStore.loadTranscript(segmentID: segmentID)
       if let file = segmentFile(in: sessionDirectory, sequence: segment.sequence) {
         let data = try Data(contentsOf: file)
-        switch file.pathExtension.lowercased() {
-        case "pcm", "wav", "m4a":
-          input.audioData = data
-        case "frames":
-          input.frameDataList = Self.splitJPEGContainer(data)
-        case "jpg", "jpeg":
-          input.frameDataList = [data]
-        default:
-          break
+        // データなし区間（gap や停止直前の最終区間）は 0 バイトのファイルが
+        // 残る。空を「空の音声」として渡すと文字起こしが失敗ジョブを量産する
+        // ため、データなしとして扱う。
+        if !data.isEmpty {
+          switch file.pathExtension.lowercased() {
+          case "pcm", "wav", "m4a":
+            input.audioData = data
+          case "frames":
+            input.frameDataList = Self.splitJPEGContainer(data)
+          case "jpg", "jpeg":
+            input.frameDataList = [data]
+          default:
+            break
+          }
         }
       }
       return input

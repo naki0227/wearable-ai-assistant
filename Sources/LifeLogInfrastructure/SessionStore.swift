@@ -5,7 +5,7 @@ import LifeLogDomain
 /// テストと先行実装では InMemory / File の実装を使う。
 /// 実装はどのスレッドから呼ばれても安全でなければならない（キャプチャ系の
 /// コールバックと UI の両方から触るため）。同梱実装はロックで直列化している。
-public protocol SessionStoring {
+public protocol SessionStoring: Sendable {
   func save(_ record: SessionRecord) throws
   func loadAll() throws -> [SessionRecord]
 }
@@ -94,3 +94,7 @@ public final class FileSessionStore: SessionStoring {
     )
   }
 }
+
+/// どちらの実装も NSLock で全状態を保護しているため、スレッド安全として扱う。
+extension InMemorySessionStore: @unchecked Sendable {}
+extension FileSessionStore: @unchecked Sendable {}

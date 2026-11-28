@@ -17,20 +17,21 @@ import LifeLogInfrastructure
 final class AppProcessingService: ObservableObject {
   static let backgroundTaskIdentifier = "com.enludus.wearablelifelog.processing"
 
-  private let jobStore: FileProcessingJobStore
-  private let sessionStore: FileSessionStore
-  private let rootDirectory: URL
-  private var isRunningDueJobs = false
+  // ストアと実行ガードはプロセス内で共有する。BG ハンドラが別インスタンスを
+  // 作っても、同じストア（同じ NSLock）とガードを共有しないと、saveJob の
+  // 読み→更新→書きが交錯して相手の更新を消してしまう（lost update）。
+  private static let sharedRootDirectory: URL = FileManager.default.urls(
+    for: .documentDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("LifeLog", isDirectory: true)
+  private static let sharedSessionStore = FileSessionStore(
+    directory: sharedRootDirectory.appendingPathComponent("index", isDirectory: true))
+  private static let sharedJobStore = FileProcessingJobStore(
+    directory: sharedRootDirectory.appendingPathComponent("jobs", isDirectory: true))
+  private static var isRunningDueJobs = false
 
-  init() {
-    let documents = FileManager.default.urls(
-      for: .documentDirectory, in: .userDomainMask)[0]
-    rootDirectory = documents.appendingPathComponent("LifeLog", isDirectory: true)
-    sessionStore = FileSessionStore(
-      directory: rootDirectory.appendingPathComponent("index", isDirectory: true))
-    jobStore = FileProcessingJobStore(
-      directory: rootDirectory.appendingPathComponent("jobs", isDirectory: true))
-  }
+  private var jobStore: FileProcessingJobStore { Self.sharedJobStore }
+  private var sessionStore: FileSessionStore { Self.sharedSessionStore }
+  private var rootDirectory: URL { Self.sharedRootDirectory }
 
   private func makePipeline() -> ProcessingPipeline {
     let store = jobStore
@@ -68,9 +69,9 @@ final class AppProcessingService: ObservableObject {
 
   /// 期限が来たジョブを再開する。起動時・前面復帰時・BG タスクから呼ぶ。
   func runDueJobs() async {
-    guard !isRunningDueJobs else { return }
-    isRunningDueJobs = true
-    defer { isRunningDueJobs = false }
+    guard !Self.isRunningDueJobs else { return }
+    Self.isRunningDueJobs = true
+    defer { Self.isRunningDueJobs = false }
     guard let jobs = try? jobStore.loadJobs() else { return }
     let loader = makeLoader()
     let runner = DueJobRunner(
@@ -96,12 +97,21 @@ final class AppProcessingService: ObservableObject {
         task.setTaskCompleted(success: false)
         return
       }
+      // setTaskCompleted は1回だけ呼べるため、完了側と期限切れ側で先着にする。
+      let completion = BGCompletionClaim()
       let work = Task { @MainActor in
         let service = AppProcessingService()
         await service.runDueJobs()
-        processingTask.setTaskCompleted(success: true)
+        if completion.claim() {
+          processingTask.setTaskCompleted(success: !Task.isCancelled)
+        }
       }
-      processingTask.expirationHandler = { work.cancel() }
+      processingTask.expirationHandler = {
+        work.cancel()
+        if completion.claim() {
+          processingTask.setTaskCompleted(success: false)
+        }
+      }
       scheduleBackgroundTask()
     }
   }
@@ -110,5 +120,19 @@ final class AppProcessingService: ObservableObject {
     let request = BGProcessingTaskRequest(identifier: backgroundTaskIdentifier)
     request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
     try? BGTaskScheduler.shared.submit(request)
+  }
+}
+
+/// BGTask の setTaskCompleted を二重に呼ばないための先着フラグ。
+private final class BGCompletionClaim: @unchecked Sendable {
+  private let lock = NSLock()
+  private var claimed = false
+
+  func claim() -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    if claimed { return false }
+    claimed = true
+    return true
   }
 }

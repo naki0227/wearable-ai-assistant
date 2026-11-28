@@ -37,3 +37,4 @@
 - [完了] 処理の中での長い待ちをやめる: 合計 10 秒を超える再試行は retryScheduled を保存して抜け、`DueJobRunner` が期限後に同じジョブとして再開する
   - [完了] アプリ側から `DueJobRunner` を呼ぶ配線（起動時・前面復帰時・BGProcessingTask）と、区間入力の読み込み（FileProcessingJobStore でジョブと文字起こしを永続化し、SegmentInputLoader が区間ファイルを読み直す。BGProcessingTask は登録コードまでで、Info.plist の識別子登録は署名設定時に有効化）
 - [未着手] レビューフォローアップ残件: 状態照会自体の失敗時の扱い、音声変換バッファ容量のレート比計算、jitter の実注入、loadAllWithReport のプロトコル化（PR #17 レビュー由来）
+- [未着手] Vision observer のアプリ配線: 現状 AppProcessingService は observer を渡していないため、SegmentInputLoader が読み直した frameDataList は消費されず vision ジョブは生成されない（PR #22 レビュー由来）。processSession の区間ごと loadAll 読み直し（O(n²)）の解消もあわせて行う
