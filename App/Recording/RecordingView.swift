@@ -17,6 +17,7 @@ final class RecordingViewModel: ObservableObject {
   private var coordinator: RecordingCoordinator?
   private var adapter: CaptureAdapter?
   private var mockTimer: Timer?
+  private var lastSessionID: UUID?
 
   private var documentsDirectory: URL {
     FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -52,8 +53,12 @@ final class RecordingViewModel: ObservableObject {
     }
   }
 
+  /// 記録が確定したときにセッション ID を渡すフック（処理配線用）。
+  var onSessionFinalized: ((UUID) -> Void)?
+
   func start() {
     let sessionID = UUID()
+    lastSessionID = sessionID
     let newAdapter: CaptureAdapter
     if source == .iPhone {
       newAdapter =
@@ -122,6 +127,9 @@ final class RecordingViewModel: ObservableObject {
       let manifest = try coordinator.stop()
       lastResult = "区間 \(manifest.segments.count) 件を確定しました（外部送信は無効）"
       statusText = "停止済み"
+      if let lastSessionID {
+        onSessionFinalized?(lastSessionID)
+      }
     } catch {
       statusText = "停止時に問題がありました: \(error.localizedDescription)"
     }
@@ -133,6 +141,7 @@ final class RecordingViewModel: ObservableObject {
 
 struct RecordingView: View {
   @StateObject private var viewModel = RecordingViewModel()
+  @EnvironmentObject private var processing: AppProcessingService
 
   var body: some View {
     List {
@@ -189,6 +198,11 @@ struct RecordingView: View {
       }
     }
     .navigationTitle("Wearable LifeLog")
+    .onAppear {
+      viewModel.onSessionFinalized = { sessionID in
+        Task { await processing.processSession(sessionID: sessionID) }
+      }
+    }
   }
 }
 

@@ -35,5 +35,5 @@
 - [未着手] Meta Wearables Developer Center でのプロジェクト登録
 - [未着手] CI の swift-format lint 必須化（整形ベースライン確定後）と actions/checkout の SHA ピン（レビュー指摘 #11、2026-11-28）
 - [完了] 処理の中での長い待ちをやめる: 合計 10 秒を超える再試行は retryScheduled を保存して抜け、`DueJobRunner` が期限後に同じジョブとして再開する
-  - [未着手] アプリ側から `DueJobRunner` を呼ぶ配線（起動時・前面復帰時・BGProcessingTask）と、区間入力の読み込み
+  - [完了] アプリ側から `DueJobRunner` を呼ぶ配線（起動時・前面復帰時・BGProcessingTask）と、区間入力の読み込み（FileProcessingJobStore でジョブと文字起こしを永続化し、SegmentInputLoader が区間ファイルを読み直す。BGProcessingTask は登録コードまでで、Info.plist の識別子登録は署名設定時に有効化）
 - [未着手] レビューフォローアップ残件: 状態照会自体の失敗時の扱い、音声変換バッファ容量のレート比計算、jitter の実注入、loadAllWithReport のプロトコル化（PR #17 レビュー由来）
