@@ -48,6 +48,8 @@ public enum DriveUploadError: Error, Equatable, Sendable {
   case invalidResponse
   /// 308 が続くのにサーバ提示オフセットが前進しない。
   case noProgress
+  /// アップロードセッションの期限切れ（404）。セッションを作り直す必要がある。
+  case sessionExpired
   /// 一意キーに対して既存ファイルが複数ある（重複作成が起きている）。
   case duplicateEntries(Int)
 }
@@ -195,43 +197,52 @@ public struct DriveUploadClient {
       case 200, 201:
         return try parseFileID(response)
       case 308:
-        // サーバ提示オフセットが前進した場合だけ再開する。前進しない場合は
-        // オフセット照会でサーバの実位置を確認し、それでも進まなければ諦める
-        // （同じチャンクを送り続ける無限ループと、未受信分の欠落を防ぐ）。
-        if let candidate = rangeEndPlusOne(response), candidate > offset {
-          offset = candidate
-          attempt = 0
-          consecutiveStalls = 0
-        } else {
-          consecutiveStalls += 1
-          guard consecutiveStalls <= 3 else {
-            throw DriveUploadError.noProgress
+        // サーバ提示オフセットは必ず検証する。今回送った範囲を超える値は
+        // 未送信分を飛ばすことになり、総量超過は応答自体が不正。
+        if let candidate = rangeEndPlusOne(response) {
+          if candidate > end || candidate > total {
+            throw DriveUploadError.invalidResponse
           }
-          let query = try await transport.send(
-            HTTPRequest(
-              method: "PUT",
-              url: sessionURI,
-              headers: [
-                "Content-Length": "0",
-                "Content-Range": "bytes */\(total)",
-              ]
-            )
-          )
-          if query.statusCode == 200 || query.statusCode == 201 {
-            return try parseFileID(query)
+          if candidate > offset {
+            offset = candidate
+            attempt = 0
+            consecutiveStalls = 0
+            continue
           }
-          try validateAuth(query)
-          guard query.statusCode == 308,
-            let serverOffset = rangeEndPlusOne(query),
-            serverOffset > offset
-          else {
-            throw DriveUploadError.noProgress
+        }
+        // 前進しなかった場合は状態照会でサーバの実位置に合わせる。
+        // 照会でも進まず、停滞が上限を超えたら諦める（無限ループ防止）。
+        consecutiveStalls += 1
+        guard consecutiveStalls <= 3 else {
+          throw DriveUploadError.noProgress
+        }
+        switch try await queryServerOffset(sessionURI: sessionURI, total: total) {
+        case .completed(let fileID):
+          return fileID
+        case .offset(let serverOffset):
+          if serverOffset > offset {
+            consecutiveStalls = 0
+          } else {
+            consecutiveStalls += 1
+            guard consecutiveStalls <= 3 else {
+              throw DriveUploadError.noProgress
+            }
           }
           offset = serverOffset
           attempt = 0
         }
       default:
         if isRetryableResponse(response) {
+          if (500...599).contains(response.statusCode) {
+            // 5xx ではサーバがチャンクの一部を保存済みの可能性がある。
+            // 再送前に状態照会でサーバ位置へ合わせる（正規の再開手順）。
+            switch try await queryServerOffset(sessionURI: sessionURI, total: total) {
+            case .completed(let fileID):
+              return fileID
+            case .offset(let serverOffset):
+              offset = serverOffset
+            }
+          }
           attempt += 1
           guard retryPolicy.canRetry(completedAttempts: attempt) else {
             throw DriveUploadError.httpStatus(response.statusCode)
@@ -243,6 +254,48 @@ public struct DriveUploadClient {
         throw DriveUploadError.httpStatus(response.statusCode)
       }
     }
+  }
+
+  private enum OffsetQueryResult {
+    case offset(Int)
+    case completed(String)
+  }
+
+  /// 状態照会（Content-Range: bytes */total）。応答の Range が無い場合は
+  /// 「サーバ受信済みは 0 バイト」として扱う（resumable upload の仕様）。
+  /// 照会自体の一時失敗は sendWithRetry で再試行し、404 はセッション期限切れ。
+  private func queryServerOffset(sessionURI: String, total: Int) async throws
+    -> OffsetQueryResult
+  {
+    let response = try await sendWithRetry(
+      HTTPRequest(
+        method: "PUT",
+        url: sessionURI,
+        headers: [
+          "Content-Length": "0",
+          "Content-Range": "bytes */\(total)",
+        ]
+      )
+    )
+    if response.statusCode == 200 || response.statusCode == 201 {
+      return .completed(try parseFileID(response))
+    }
+    if response.statusCode == 404 {
+      throw DriveUploadError.sessionExpired
+    }
+    try validateAuth(response)
+    guard response.statusCode == 308 else {
+      throw DriveUploadError.httpStatus(response.statusCode)
+    }
+    let serverOffset = rangeEndPlusOne(response) ?? 0
+    guard serverOffset <= total else {
+      throw DriveUploadError.invalidResponse
+    }
+    if total > 0 && serverOffset == total {
+      // 全量受信済みなら完了応答が返るはずで、308 のままは応答不正として扱う。
+      throw DriveUploadError.invalidResponse
+    }
+    return .offset(serverOffset)
   }
 
   private func parseFileID(_ response: HTTPResponse) throws -> String {

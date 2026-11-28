@@ -201,8 +201,10 @@ extension DriveUploadTests {
       emptySearch(),
       sessionCreated(),
       stalled,  // PUT 0-3: progress to 4
-      stalled,  // PUT 4-7: no progress
-      stalled,  // offset query: still no progress
+      stalled,  // PUT 4-7: no progress (stall 1)
+      stalled,  // offset query: still no progress (stall 2)
+      stalled,  // PUT 4-7: no progress (stall 3)
+      stalled,  // offset query: still no progress (stall 4 -> give up)
     ])
     let client = DriveUploadClient(transport: transport, chunkSize: 4)
     do {
@@ -308,5 +310,108 @@ extension DriveUploadTests {
       XCTFail("unexpected error: \(error)")
     }
     XCTAssertEqual(transport.requests.count, 1)
+  }
+}
+
+extension DriveUploadTests {
+  func testServerErrorReconcilesOffsetBeforeRetry() async throws {
+    let transport = ScriptedTransport(responses: [
+      emptySearch(),
+      sessionCreated(),
+      HTTPResponse(statusCode: 503),
+      HTTPResponse(statusCode: 308, headers: ["Range": "bytes=0-3"]),
+      json(#"{"id": "file-503"}"#, status: 200),
+    ])
+    var delays: [Double] = []
+    let client = DriveUploadClient(
+      transport: transport, chunkSize: 4, sleep: { delays.append($0) })
+    let id = try await client.uploadFile(
+      name: "video.mp4",
+      parentID: nil,
+      mimeType: "video/mp4",
+      data: Data("0123456789".utf8),
+      artifactID: artifactID, policy: allowedPolicy, sharingApproved: true
+    )
+    XCTAssertEqual(id, "file-503")
+    XCTAssertEqual(transport.requests[3].headers["Content-Range"], "bytes */10")
+    XCTAssertEqual(transport.requests[4].headers["Content-Range"], "bytes 4-7/10")
+    XCTAssertEqual(delays, [2])
+  }
+
+  func testQueryWithoutRangeRestartsFromZero() async throws {
+    let transport = ScriptedTransport(responses: [
+      emptySearch(),
+      sessionCreated(),
+      HTTPResponse(statusCode: 308, headers: ["Range": "bytes=0-3"]),
+      HTTPResponse(statusCode: 503),
+      HTTPResponse(statusCode: 308),
+      HTTPResponse(statusCode: 308, headers: ["Range": "bytes=0-3"]),
+      json(#"{"id": "file-zero"}"#, status: 200),
+    ])
+    let client = DriveUploadClient(
+      transport: transport, chunkSize: 4, sleep: { _ in })
+    let id = try await client.uploadFile(
+      name: "video.mp4",
+      parentID: nil,
+      mimeType: "video/mp4",
+      data: Data("0123456789".utf8),
+      artifactID: artifactID, policy: allowedPolicy, sharingApproved: true
+    )
+    XCTAssertEqual(id, "file-zero")
+    // 照会で受信0が判明したため、先頭から送り直している。
+    XCTAssertEqual(transport.requests[5].headers["Content-Range"], "bytes 0-3/10")
+    XCTAssertEqual(transport.requests[6].headers["Content-Range"], "bytes 4-7/10")
+  }
+
+  func testInvalidRangeBeyondTotalThrows() async {
+    let transport = ScriptedTransport(responses: [
+      emptySearch(),
+      sessionCreated(),
+      HTTPResponse(statusCode: 308, headers: ["Range": "bytes=0-99"]),
+    ])
+    let client = DriveUploadClient(
+      transport: transport, chunkSize: 4, sleep: { _ in })
+    do {
+      _ = try await client.uploadFile(
+        name: "video.mp4",
+        parentID: nil,
+        mimeType: "video/mp4",
+        data: Data("0123456789".utf8),
+        artifactID: artifactID, policy: allowedPolicy, sharingApproved: true
+      )
+      XCTFail("expected invalidResponse")
+    } catch let error as DriveUploadError {
+      XCTAssertEqual(error, .invalidResponse)
+    } catch {
+      XCTFail("unexpected error: \(error)")
+    }
+    XCTAssertEqual(transport.requests.count, 3)
+  }
+
+  func testQuerySessionExpiredThrows() async {
+    let stalled = HTTPResponse(statusCode: 308, headers: ["Range": "bytes=0-3"])
+    let transport = ScriptedTransport(responses: [
+      emptySearch(),
+      sessionCreated(),
+      stalled,
+      stalled,
+      HTTPResponse(statusCode: 404),
+    ])
+    let client = DriveUploadClient(
+      transport: transport, chunkSize: 4, sleep: { _ in })
+    do {
+      _ = try await client.uploadFile(
+        name: "video.mp4",
+        parentID: nil,
+        mimeType: "video/mp4",
+        data: Data("0123456789".utf8),
+        artifactID: artifactID, policy: allowedPolicy, sharingApproved: true
+      )
+      XCTFail("expected sessionExpired")
+    } catch let error as DriveUploadError {
+      XCTAssertEqual(error, .sessionExpired)
+    } catch {
+      XCTFail("unexpected error: \(error)")
+    }
   }
 }
