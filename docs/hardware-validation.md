@@ -18,7 +18,7 @@
 | A/V Sync | 分割前後の欠落・音声/映像ずれを合図付きテスト素材で測定 | 未検証 | |
 | TTS | グラス出力、音声ルート変更、録音への混入防止 | 未検証 | |
 | Offline / Drive | 機内モード、再開、再認証、Wi-Fi 制約、ファイル破損・重複の有無 | 未検証 | |
-| Background processing | 後回しにした処理ジョブ（retryScheduled）が、起動時・前面復帰時・BGProcessingTask で再開されるか。BGProcessingTask の実行時間内に 300 秒区間の文字起こしが終わるか | 未検証 | アプリ側の配線は未実装（TODO） |
+| Background processing | 後回しにした処理ジョブ（retryScheduled）が、起動時・前面復帰時・BGProcessingTask で再開されるか。BGProcessingTask の実行時間内に 300 秒区間の文字起こしが終わるか | 未検証 | アプリ側の配線は実装済み（起動時・前面復帰時・BG 登録コード）。ただし BGProcessingTask の実行には Info.plist の BGTaskSchedulerPermittedIdentifiers と UIBackgroundModes(processing) の登録が必要で、署名設定時に有効化する |
 | Drive background upload | background URLSession で区間ファイルを送れるか。チャンクごとに送るか残りを 1 回で送るか、Google の 308（Resume Incomplete）を URLSession がリダイレクトとして扱わないか、アプリ停止・再起動後にオフセット照会で再開できるか、実機のメモリ使用量 | 未検証 | 実 Google アカウント（OAuth）が必要。中身はファイルから範囲読み（`FileUploadSource`）済み |
 | AI | 日本語/英語、無音、環境音、誤認識、根拠の欠落、長文、処理時間、熱/電池 | 未検証 | |
 
