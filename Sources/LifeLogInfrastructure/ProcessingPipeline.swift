@@ -118,6 +118,7 @@ public final class ProcessingPipeline: @unchecked Sendable {
   private let retryPolicy: RetryPolicy
   private let sleep: @Sendable (Double) async -> Void
   private let now: @Sendable () -> Date
+  private let onJobUpdate: (@Sendable (ProcessingJob) -> Void)?
 
   public init(
     transcriber: any Transcribing,
@@ -127,7 +128,8 @@ public final class ProcessingPipeline: @unchecked Sendable {
     sleep: @escaping @Sendable (Double) async -> Void = { seconds in
       try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
     },
-    now: @escaping @Sendable () -> Date = { Date() }
+    now: @escaping @Sendable () -> Date = { Date() },
+    onJobUpdate: (@Sendable (ProcessingJob) -> Void)? = nil
   ) {
     self.transcriber = transcriber
     self.observer = observer
@@ -135,6 +137,7 @@ public final class ProcessingPipeline: @unchecked Sendable {
     self.retryPolicy = retryPolicy
     self.sleep = sleep
     self.now = now
+    self.onJobUpdate = onJobUpdate
   }
 
   public func processSegment(
@@ -162,20 +165,24 @@ public final class ProcessingPipeline: @unchecked Sendable {
         var blocked = ProcessingJob(
           id: UUID(), segmentID: segmentID, stage: .summary, status: .blocked)
         blocked.errorCode = "transcriptionFailed"
+        onJobUpdate?(blocked)
         outcome.jobs.append(blocked)
       }
     }
 
     if let observer, !frameDataList.isEmpty {
+      // 途中フレームまでの観測は、ジョブが最終失敗しても部分結果として残す。
+      var partialObservations: [FrameObservation] = []
       let (visionJob, observations) = await runJob(stage: .vision, segmentID: segmentID) {
-        var all: [FrameObservation] = []
+        partialObservations = []
         for frame in frameDataList {
-          all.append(contentsOf: try await observer.observe(frameData: frame))
+          partialObservations.append(
+            contentsOf: try await observer.observe(frameData: frame))
         }
-        return all
+        return partialObservations
       }
       outcome.jobs.append(visionJob)
-      outcome.observations = observations ?? []
+      outcome.observations = observations ?? partialObservations
     }
 
     return outcome
@@ -187,8 +194,17 @@ public final class ProcessingPipeline: @unchecked Sendable {
     operation: () async throws -> T
   ) async -> (ProcessingJob, T?) {
     var job = ProcessingJob(id: UUID(), segmentID: segmentID, stage: stage, status: .running)
+    onJobUpdate?(job)
     var attempt = 0
     while true {
+      if Task.isCancelled {
+        job.status = .failed
+        job.attempts = attempt
+        job.errorCode = "cancelled"
+        job.nextRetryAt = nil
+        onJobUpdate?(job)
+        return (job, nil)
+      }
       attempt += 1
       do {
         let value = try await operation()
@@ -196,19 +212,23 @@ public final class ProcessingPipeline: @unchecked Sendable {
         job.attempts = attempt
         job.nextRetryAt = nil
         job.errorCode = nil
+        onJobUpdate?(job)
         return (job, value)
       } catch {
         job.attempts = attempt
-        job.errorCode = String(describing: error)
+        job.errorCode = String(describing: type(of: error))
         if retryPolicy.canRetry(completedAttempts: attempt) {
           job.status = .retryScheduled
           let delay = retryPolicy.delaySeconds(forAttempt: attempt)
           job.nextRetryAt = now().addingTimeInterval(delay)
+          onJobUpdate?(job)
           await sleep(delay)
           job.status = .running
+          onJobUpdate?(job)
         } else {
           job.status = .failed
           job.nextRetryAt = nil
+          onJobUpdate?(job)
           return (job, nil)
         }
       }
