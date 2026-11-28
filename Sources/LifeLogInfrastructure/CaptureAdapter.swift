@@ -34,6 +34,9 @@ public protocol CaptureAdapter: AnyObject {
   var isConnected: Bool { get }
   var isStreaming: Bool { get }
   func addEventHandler(_ handler: @escaping (CaptureEvent) -> Void)
+  /// 実データ（音声・映像チャンク）の受け渡し先。イベントはメタ情報のみを運び、
+  /// 本体データはこのハンドラで別に渡す（RecordingCoordinator が区間ファイルへ書く）。
+  func setDataHandler(_ handler: ((Data) -> Void)?)
   func connect() throws
   func disconnect()
   func startStreaming() throws
@@ -68,6 +71,7 @@ public final class FakeCaptureAdapter: CaptureAdapter {
 
   private let configuration: Configuration
   private var handlers: [(CaptureEvent) -> Void] = []
+  private var dataHandler: ((Data) -> Void)?
   private var frameSequence = 0
   public private(set) var isConnected = false
   public private(set) var isStreaming = false
@@ -78,6 +82,10 @@ public final class FakeCaptureAdapter: CaptureAdapter {
 
   public func addEventHandler(_ handler: @escaping (CaptureEvent) -> Void) {
     handlers.append(handler)
+  }
+
+  public func setDataHandler(_ handler: ((Data) -> Void)?) {
+    dataHandler = handler
   }
 
   private func emit(_ event: CaptureEvent) {
@@ -128,6 +136,16 @@ public final class FakeCaptureAdapter: CaptureAdapter {
     guard isStreaming else { return false }
     frameSequence += 1
     emit(.frameReceived(sequence: frameSequence, byteCount: byteCount))
+    return true
+  }
+
+  /// 実データ付きでフレームを流す。データハンドラへ渡してからイベントを発行する。
+  @discardableResult
+  public func emitFrameData(_ data: Data) -> Bool {
+    guard isStreaming else { return false }
+    dataHandler?(data)
+    frameSequence += 1
+    emit(.frameReceived(sequence: frameSequence, byteCount: data.count))
     return true
   }
 
