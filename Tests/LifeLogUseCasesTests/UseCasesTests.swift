@@ -168,4 +168,108 @@ final class UseCasesTests: XCTestCase {
     XCTAssertEqual(outcome.jobs.first?.status, .failed)
     XCTAssertEqual(outcome.jobs.first?.errorCode, "retryLimitExceeded")
   }
+
+  func testRecoveryEndsSessionsAtLastRecordedSegment() {
+    for state in [SessionState.starting, .recording, .stopping] {
+      let session = makeSession(state: state)
+      let segments = [
+        Segment(
+          id: UUID(),
+          sessionID: session.id,
+          sequence: 1,
+          startOffsetMs: 0,
+          durationMs: 300_000,
+          status: .finalized
+        ),
+        Segment(
+          id: UUID(),
+          sessionID: session.id,
+          sequence: 2,
+          startOffsetMs: 300_000,
+          durationMs: 42_000,
+          status: .recording
+        ),
+        // 別セッションの区間は終了時刻に影響しない
+        Segment(
+          id: UUID(),
+          sessionID: UUID(),
+          sequence: 1,
+          startOffsetMs: 0,
+          durationMs: 9_000_000,
+          status: .finalized
+        ),
+      ]
+      let outcome = RecoveryPlanner.recover(sessions: [session], segments: segments, jobs: [])
+      let recovered = outcome.sessions.first
+      XCTAssertEqual(recovered?.state, .interrupted, "from \(state)")
+      XCTAssertEqual(
+        recovered?.endedAtUTC,
+        session.startedAtUTC.addingTimeInterval(342),
+        "from \(state)"
+      )
+    }
+  }
+
+  func testRecoveryWithoutSegmentsEndsAtStart() {
+    let session = makeSession(state: .starting)
+    let outcome = RecoveryPlanner.recover(sessions: [session], segments: [], jobs: [])
+    XCTAssertEqual(outcome.sessions.first?.endedAtUTC, session.startedAtUTC)
+  }
+
+  func testRecoveryCountsInterruptedRunAsAttempt() {
+    let first = ProcessingJob(
+      id: UUID(),
+      segmentID: UUID(),
+      stage: .transcription,
+      status: .running,
+      attempts: 0
+    )
+    // 上限 5 回のうち 4 回終わっていて、5 回目の実行中にアプリが落ちた
+    let last = ProcessingJob(
+      id: UUID(),
+      segmentID: UUID(),
+      stage: .vision,
+      status: .running,
+      attempts: 4
+    )
+    let outcome = RecoveryPlanner.recover(sessions: [], segments: [], jobs: [first, last])
+    XCTAssertEqual(outcome.jobs[0].attempts, 1)
+    XCTAssertEqual(outcome.jobs[0].status, .retryScheduled)
+    XCTAssertEqual(outcome.jobs[1].attempts, 5)
+    XCTAssertEqual(outcome.jobs[1].status, .failed)
+  }
+
+  func testRecoveryReschedulesRunningUploads() {
+    let running = UploadJob(id: UUID(), artifactID: UUID(), status: .running, attempts: 1)
+    let exhausted = UploadJob(id: UUID(), artifactID: UUID(), status: .running, attempts: 4)
+    let done = UploadJob(id: UUID(), artifactID: UUID(), remoteID: "f", status: .succeeded)
+    let outcome = RecoveryPlanner.recover(
+      sessions: [],
+      segments: [],
+      jobs: [],
+      uploadJobs: [running, exhausted, done]
+    )
+    XCTAssertEqual(outcome.uploadJobs.map(\.status), [.retryScheduled, .failed, .succeeded])
+    XCTAssertEqual(outcome.uploadJobs[0].attempts, 2)
+    XCTAssertEqual(outcome.uploadJobs[2], done)
+    XCTAssertEqual(outcome.actions.count, 2)
+  }
+
+  func testResumeFromInterruptedClearsEndedAt() throws {
+    let start = Date(timeIntervalSince1970: 1_764_000_000)
+    var session = makeSession(state: .recording)
+    session = try SessionStateMachine.transition(
+      session,
+      to: .interrupted,
+      at: start.addingTimeInterval(60)
+    )
+    XCTAssertNotNil(session.endedAtUTC)
+    session = try SessionStateMachine.transition(
+      session,
+      to: .starting,
+      at: start.addingTimeInterval(120)
+    )
+    XCTAssertEqual(session.state, .starting)
+    XCTAssertNil(session.endedAtUTC)
+  }
 }

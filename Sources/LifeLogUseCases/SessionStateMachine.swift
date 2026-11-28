@@ -9,11 +9,13 @@ public enum SessionStateMachine {
     case (.idle, .starting),
       (.starting, .recording),
       (.starting, .failed),
+      (.starting, .interrupted),
       (.recording, .stopping),
       (.recording, .interrupted),
       (.recording, .failed),
       (.stopping, .finalized),
       (.stopping, .failed),
+      (.stopping, .interrupted),
       (.interrupted, .starting):
       return true
     default:
@@ -21,7 +23,8 @@ public enum SessionStateMachine {
     }
   }
 
-  /// 遷移を適用したセッションのコピーを返す。終了状態への遷移では endedAtUTC を埋める。
+  /// 遷移を適用したセッションのコピーを返す。終了状態への遷移では endedAtUTC を埋め、
+  /// 中断からの再開（starting）では消す。endedAtUTC は「記録中は nil」と決めているため。
   public static func transition(
     _ session: RecordingSession,
     to next: SessionState,
@@ -34,6 +37,8 @@ public enum SessionStateMachine {
     copy.state = next
     if next == .finalized || next == .interrupted || next == .failed {
       copy.endedAtUTC = timestamp
+    } else if next == .starting {
+      copy.endedAtUTC = nil
     }
     return copy
   }
