@@ -4,6 +4,10 @@ import LifeLogDomain
 /// 日次レビュー候補の生成（PR 07）。その日のセッション・文字起こし・要約・
 /// 観測から、Vault へ取り込む前の「候補ノート」（Markdown）を決定的に組み立てる。
 /// 自動で Vault に書き込まない。取り込みは本人の確認後（計画書 PR 07 の方針）。
+///
+/// セッションは開始日でバケットする。日を跨いだセッションの終了時刻には
+/// 「（翌日）」を付ける。埋め込むテキストの改行は空白に畳み、候補ノートの
+/// 構造（見出し・箇条書き）が入力テキストで壊れないようにする。
 public struct DailyReviewBuilder: Sendable {
   public struct SessionInput: Sendable {
     public let session: RecordingSession
@@ -33,10 +37,12 @@ public struct DailyReviewBuilder: Sendable {
     let dayFormatter = DateFormatter()
     dayFormatter.calendar = calendar
     dayFormatter.timeZone = timeZone
+    dayFormatter.locale = Locale(identifier: "en_US_POSIX")
     dayFormatter.dateFormat = "yyyy-MM-dd"
     let timeFormatter = DateFormatter()
     timeFormatter.calendar = calendar
     timeFormatter.timeZone = timeZone
+    timeFormatter.locale = Locale(identifier: "en_US_POSIX")
     timeFormatter.dateFormat = "HH:mm"
     let dayString = dayFormatter.string(from: date)
 
@@ -66,7 +72,12 @@ public struct DailyReviewBuilder: Sendable {
     for input in daySessions {
       let session = input.session
       let start = timeFormatter.string(from: session.startedAtUTC)
-      let end = session.endedAtUTC.map { timeFormatter.string(from: $0) } ?? "記録中"
+      var end = session.endedAtUTC.map { timeFormatter.string(from: $0) } ?? "記録中"
+      if let endedAt = session.endedAtUTC,
+        !calendar.isDate(endedAt, inSameDayAs: session.startedAtUTC)
+      {
+        end += "（翌日）"
+      }
       lines.append(
         "- \(start)–\(end) \(session.mode.rawValue)（\(session.captureSource.rawValue)） 状態: \(session.state.rawValue)"
       )
@@ -78,7 +89,7 @@ public struct DailyReviewBuilder: Sendable {
       lines.append("## 要約候補")
       lines.append("")
       for summary in summaries {
-        lines.append("- \(summary.text)")
+        lines.append("- \(Self.singleLine(summary.text))")
       }
       lines.append("")
     }
@@ -89,7 +100,7 @@ public struct DailyReviewBuilder: Sendable {
       lines.append("## 文字起こし")
       lines.append("")
       for text in transcriptTexts {
-        lines.append("- \(text)")
+        lines.append("- \(Self.singleLine(text))")
       }
       lines.append("")
     }
@@ -103,7 +114,7 @@ public struct DailyReviewBuilder: Sendable {
       lines.append("## 観測ラベル")
       lines.append("")
       for entry in labels {
-        lines.append("- \(entry.label): \(entry.count) 件")
+        lines.append("- \(Self.singleLine(entry.label)): \(entry.count) 件")
       }
       lines.append("")
     }
@@ -113,5 +124,13 @@ public struct DailyReviewBuilder: Sendable {
     lines.append("- [ ] 取り込む内容を選ぶ")
     lines.append("- [ ] 決定事項・学び・Todo があれば追記する")
     return lines.joined(separator: "\n") + "\n"
+  }
+
+  /// 改行を空白に畳み、埋め込みテキストでノート構造が壊れないようにする。
+  private static func singleLine(_ text: String) -> String {
+    text.components(separatedBy: .newlines)
+      .map { $0.trimmingCharacters(in: .whitespaces) }
+      .filter { !$0.isEmpty }
+      .joined(separator: " ")
   }
 }

@@ -68,14 +68,17 @@ final class EndToEndPipelineTests: XCTestCase {
     let audioData = try Data(contentsOf: segmentURL)
     XCTAssertEqual(audioData.count, 100)
 
+    let storedRecord = try XCTUnwrap(try store.loadAll().first)
+    let firstSegmentID = try XCTUnwrap(storedRecord.segments.first).id
     let pipeline = ProcessingPipeline(
       transcriber: FakeTranscriber(
         text: "今日は会議で設計の話をした。設計のレビューもした。昼は蕎麦だった。設計は明日も続く。"),
       sleep: { _ in }
     )
     let outcome = await pipeline.processSegment(
-      segmentID: UUID(), audioData: audioData, baseOffsetMs: 0)
+      segmentID: firstSegmentID, audioData: audioData, baseOffsetMs: 0)
     XCTAssertTrue(outcome.jobs.allSatisfy { $0.status == .succeeded })
+    XCTAssertEqual(outcome.transcript?.segmentID, firstSegmentID)
     XCTAssertTrue(outcome.summary?.text.contains("設計") ?? false)
 
     // 3) 同期: 成果物 → manifest の順に Mock Drive へ
@@ -90,7 +93,7 @@ final class EndToEndPipelineTests: XCTestCase {
       HTTPResponse(statusCode: 200, headers: ["Location": "https://upload.example/m"]),
       json(#"{"id": "file-m"}"#),
     ])
-    let uploadClient = DriveUploadClient(transport: transport, chunkSize: 64, sleep: { _ in })
+    let uploadClient = DriveUploadClient(transport: transport, chunkSize: 4096, sleep: { _ in })
     let sync = DriveSyncCoordinator(
       client: uploadClient,
       folders: DriveFolderResolver(client: uploadClient)
@@ -111,9 +114,13 @@ final class EndToEndPipelineTests: XCTestCase {
     )
     XCTAssertEqual(jobs.map(\.status), [.succeeded, .succeeded])
     XCTAssertEqual(jobs.map(\.remoteID), ["file-a", "file-m"])
+    // 送信バイト列まで見る: リクエスト数と PUT の本体が実データと一致すること
+    XCTAssertEqual(transport.requests.count, 9)
+    XCTAssertEqual(transport.requests[5].body, audioData)
+    XCTAssertEqual(transport.requests[8].body, manifestJSON)
 
     // 4) 日次レビュー候補: 同じデータから候補ノートが作れる
-    let record = try XCTUnwrap(try store.loadAll().first)
+    let record = storedRecord
     let note = DailyReviewBuilder().buildNote(
       date: record.session.startedAtUTC,
       timeZone: TimeZone(identifier: "Asia/Tokyo")!,

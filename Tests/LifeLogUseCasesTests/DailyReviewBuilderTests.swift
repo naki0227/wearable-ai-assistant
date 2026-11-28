@@ -63,3 +63,31 @@ final class DailyReviewBuilderTests: XCTestCase {
     )
   }
 }
+
+extension DailyReviewBuilderTests {
+  func testTimezoneBoundary() {
+    // 2026-11-27T15:30:00Z = 2026-11-28 00:30 JST
+    let boundary = Date(timeIntervalSince1970: 1_795_793_400)
+    let builder = DailyReviewBuilder()
+    let input = DailyReviewBuilder.SessionInput(session: session(startedAt: boundary))
+    let jstNote = builder.buildNote(date: dayDate, timeZone: tokyo, sessions: [input])
+    XCTAssertFalse(jstNote.contains("この日の記録はありません。"))
+    let utcNote = builder.buildNote(
+      date: dayDate, timeZone: TimeZone(identifier: "UTC")!, sessions: [input])
+    XCTAssertTrue(utcNote.contains("この日の記録はありません。"))
+  }
+
+  func testEmbeddedNewlinesCannotBreakNoteStructure() {
+    let builder = DailyReviewBuilder()
+    let input = DailyReviewBuilder.SessionInput(
+      session: session(startedAt: dayDate),
+      summaries: [
+        SummaryResult(text: "一行目\n## 偽の見出し\n---", sourceSegmentIndexes: [0])
+      ]
+    )
+    let note = builder.buildNote(date: dayDate, timeZone: tokyo, sessions: [input])
+    XCTAssertTrue(note.contains("- 一行目 ## 偽の見出し ---"))
+    XCTAssertEqual(note.components(separatedBy: "## 要約候補").count - 1, 1)
+    XCTAssertFalse(note.contains("\n## 偽の見出し"))
+  }
+}
