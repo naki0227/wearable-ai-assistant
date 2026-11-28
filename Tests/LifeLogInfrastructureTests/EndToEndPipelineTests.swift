@@ -87,9 +87,10 @@ final class EndToEndPipelineTests: XCTestCase {
       HTTPResponse(statusCode: 200, headers: ["Location": "https://upload.example/m"]),
       json(#"{"id": "file-m"}"#),
     ])
+    let uploadClient = DriveUploadClient(transport: transport, chunkSize: 64, sleep: { _ in })
     let sync = DriveSyncCoordinator(
-      client: DriveUploadClient(transport: transport, chunkSize: 64, sleep: { _ in }),
-      folders: DriveFolderResolver(transport: transport)
+      client: uploadClient,
+      folders: DriveFolderResolver(client: uploadClient)
     )
     let manifestJSON = try JSONEncoder().encode(manifest)
     let jobs = await sync.syncSession(
@@ -127,9 +128,10 @@ final class EndToEndPipelineTests: XCTestCase {
 
   func testSyncBlockedWhenNotApproved() async throws {
     let transport = ScriptedTransport(responses: [])
+    let uploadClient = DriveUploadClient(transport: transport, sleep: { _ in })
     let sync = DriveSyncCoordinator(
-      client: DriveUploadClient(transport: transport, sleep: { _ in }),
-      folders: DriveFolderResolver(transport: transport)
+      client: uploadClient,
+      folders: DriveFolderResolver(client: uploadClient)
     )
     let jobs = await sync.syncSession(
       sessionID: UUID(),
