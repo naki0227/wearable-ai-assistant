@@ -110,13 +110,26 @@ public struct DriveSyncCoordinator: Sendable {
     public let artifactID: UUID
     public let name: String
     public let mimeType: String
-    public let data: Data
+    public let source: any UploadSource
 
-    public init(artifactID: UUID, name: String, mimeType: String, data: Data) {
+    public init(artifactID: UUID, name: String, mimeType: String, source: any UploadSource) {
       self.artifactID = artifactID
       self.name = name
       self.mimeType = mimeType
-      self.data = data
+      self.source = source
+    }
+
+    /// メモリ上のデータを送る（manifest などの小さな中身とテスト用）。
+    public init(artifactID: UUID, name: String, mimeType: String, data: Data) {
+      self.init(
+        artifactID: artifactID, name: name, mimeType: mimeType, source: DataUploadSource(data))
+    }
+
+    /// ローカルファイルを送る。中身は送るときに必要な範囲だけ読む。
+    public init(artifactID: UUID, name: String, mimeType: String, fileURL: URL) throws {
+      self.init(
+        artifactID: artifactID, name: name, mimeType: mimeType,
+        source: try FileUploadSource(fileURL: fileURL))
     }
   }
 
@@ -186,7 +199,7 @@ public struct DriveSyncCoordinator: Sendable {
           name: payload.name,
           parentID: sessionFolderID,
           mimeType: payload.mimeType,
-          data: payload.data,
+          source: payload.source,
           artifactID: payload.artifactID,
           policy: policy,
           sharingApproved: sharingApproved
