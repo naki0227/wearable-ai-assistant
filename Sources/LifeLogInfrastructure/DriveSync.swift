@@ -3,15 +3,23 @@ import LifeLogDomain
 import LifeLogUseCases
 
 /// Drive のフォルダ解決（検索 → なければ作成）。
-/// フォルダ作成も外部への書き込みなので、呼び出し側で ShareGate を通してから使う。
+/// 送信は DriveUploadClient と同じ規約（再試行・401/403 の型付き分類）を通す。
+/// フォルダ作成は外部への書き込みなので、findOrCreateFolder は ShareGate の
+/// 検証を必須にしている（低レベルの find/create は構成要素として残す）。
 public struct DriveFolderResolver: Sendable {
-  private let transport: any HTTPTransport
+  private let client: DriveUploadClient
 
-  public init(transport: any HTTPTransport) {
-    self.transport = transport
+  public init(client: DriveUploadClient) {
+    self.client = client
   }
 
-  public func findOrCreateFolder(name: String, parentID: String?) async throws -> String {
+  public func findOrCreateFolder(
+    name: String,
+    parentID: String?,
+    policy: PermissionPolicy,
+    sharingApproved: Bool
+  ) async throws -> String {
+    try ShareGate.validateUpload(policy: policy, sharingApproved: sharingApproved)
     if let existing = try await findFolder(name: name, parentID: parentID) {
       return existing
     }
@@ -25,13 +33,17 @@ public struct DriveFolderResolver: Sendable {
       + " and trashed = false"
     if let parentID {
       query += " and '\(Self.escapeQueryValue(parentID))' in parents"
+    } else {
+      // ルート解決は Drive 直下に限定する。同名フォルダが共有フォルダ等に
+      // あっても、それを記録の保存先にしない（プライバシー境界）。
+      query += " and 'root' in parents"
     }
     var components = URLComponents(string: "https://www.googleapis.com/drive/v3/files")!
     components.queryItems = [
       URLQueryItem(name: "q", value: query),
       URLQueryItem(name: "fields", value: "files(id)"),
     ]
-    let response = try await transport.send(
+    let response = try await client.sendWithRetry(
       HTTPRequest(method: "GET", url: components.url!.absoluteString)
     )
     guard response.statusCode == 200 else {
@@ -39,10 +51,13 @@ public struct DriveFolderResolver: Sendable {
     }
     let object = try JSONSerialization.jsonObject(with: response.body) as? [String: Any]
     let files = object?["files"] as? [[String: Any]] ?? []
-    if files.count > 1 {
-      throw DriveUploadError.duplicateEntries(files.count)
+    guard let first = files.first else { return nil }
+    guard let id = first["id"] as? String else {
+      throw DriveUploadError.invalidResponse
     }
-    return files.first?["id"] as? String
+    // 同名フォルダが複数ある場合は最初の1件を採用して続行する。
+    // エラーにすると手作業で消すまで全同期が止まり続けるため。
+    return id
   }
 
   public func createFolder(name: String, parentID: String?) async throws -> String {
@@ -53,8 +68,8 @@ public struct DriveFolderResolver: Sendable {
     if let parentID {
       metadata["parents"] = [parentID]
     }
-    let body = try JSONSerialization.data(withJSONObject: metadata)
-    let response = try await transport.send(
+    let body = try JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys])
+    let response = try await client.sendWithRetry(
       HTTPRequest(
         method: "POST",
         url: "https://www.googleapis.com/drive/v3/files?fields=id",
@@ -84,6 +99,12 @@ public struct DriveFolderResolver: Sendable {
 /// ゲート: ポリシーの外部送信許可とセッションの共有承認が揃わない場合、
 /// フォルダ作成を含む一切のリクエストを送らず、全ジョブを blocked で返す。
 /// 個別の失敗はそのジョブを failed にし、残りは続行する。
+///
+/// ジョブの意味: 返る UploadJob は呼び出しごとの記録で、attempts は
+/// 「uploadFile を呼んだ回数」を数える（内部の HTTP 再試行は含まない）。
+/// 失敗ジョブには nextRetryAt を設定する。ファイル自体の重複排除は
+/// artifactID の一意キーで Drive 全体に対して効くため、artifactID は
+/// セッションをまたいで再利用しないこと（呼び出し側の契約）。
 public struct DriveSyncCoordinator: Sendable {
   public struct ArtifactPayload: Sendable {
     public let artifactID: UUID
@@ -103,10 +124,19 @@ public struct DriveSyncCoordinator: Sendable {
 
   private let client: DriveUploadClient
   private let folders: DriveFolderResolver
+  private let retryPolicy: RetryPolicy
+  private let now: @Sendable () -> Date
 
-  public init(client: DriveUploadClient, folders: DriveFolderResolver) {
+  public init(
+    client: DriveUploadClient,
+    folders: DriveFolderResolver,
+    retryPolicy: RetryPolicy = RetryPolicy(),
+    now: @escaping @Sendable () -> Date = { Date() }
+  ) {
     self.client = client
     self.folders = folders
+    self.retryPolicy = retryPolicy
+    self.now = now
   }
 
   public func syncSession(
@@ -136,12 +166,16 @@ public struct DriveSyncCoordinator: Sendable {
     let sessionFolderID: String
     do {
       let rootID = try await folders.findOrCreateFolder(
-        name: Self.rootFolderName, parentID: nil)
+        name: Self.rootFolderName, parentID: nil,
+        policy: policy, sharingApproved: sharingApproved)
       sessionFolderID = try await folders.findOrCreateFolder(
-        name: sessionID.uuidString, parentID: rootID)
+        name: sessionID.uuidString, parentID: rootID,
+        policy: policy, sharingApproved: sharingApproved)
     } catch {
       return payloads.map {
-        UploadJob(id: UUID(), artifactID: $0.artifactID, status: .failed, attempts: 0)
+        UploadJob(
+          id: UUID(), artifactID: $0.artifactID, status: .failed, attempts: 0,
+          nextRetryAt: now().addingTimeInterval(retryPolicy.delaySeconds(forAttempt: 1)))
       }
     }
 
@@ -165,7 +199,8 @@ public struct DriveSyncCoordinator: Sendable {
       } catch {
         jobs.append(
           UploadJob(
-            id: UUID(), artifactID: payload.artifactID, status: .failed, attempts: 1)
+            id: UUID(), artifactID: payload.artifactID, status: .failed, attempts: 1,
+            nextRetryAt: now().addingTimeInterval(retryPolicy.delaySeconds(forAttempt: 1)))
         )
       }
     }

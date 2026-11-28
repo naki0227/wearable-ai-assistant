@@ -15,10 +15,8 @@ final class DriveSyncTests: XCTestCase {
   }
 
   private func makeCoordinator(transport: ScriptedTransport) -> DriveSyncCoordinator {
-    DriveSyncCoordinator(
-      client: DriveUploadClient(transport: transport, chunkSize: 4, sleep: { _ in }),
-      folders: DriveFolderResolver(transport: transport)
-    )
+    let client = DriveUploadClient(transport: transport, chunkSize: 4, sleep: { _ in })
+    return DriveSyncCoordinator(client: client, folders: DriveFolderResolver(client: client))
   }
 
   private var oneArtifact: [DriveSyncCoordinator.ArtifactPayload] {
@@ -100,5 +98,101 @@ final class DriveSyncTests: XCTestCase {
     )
     XCTAssertEqual(jobs.map(\.status), [.failed, .succeeded])
     XCTAssertEqual(jobs[1].remoteID, "file-m")
+  }
+}
+
+extension DriveSyncTests {
+  func testBlockedWhenPolicyDisallowsExternalSend() async {
+    let transport = ScriptedTransport(responses: [])
+    let coordinator = makeCoordinator(transport: transport)
+    let jobs = await coordinator.syncSession(
+      sessionID: sessionID,
+      manifestJSON: Data("{}".utf8),
+      manifestArtifactID: manifestArtifactID,
+      artifacts: oneArtifact,
+      policy: PermissionPolicy(
+        captureAllowed: true, recordingAllowed: true, externalSendAllowed: false),
+      sharingApproved: true
+    )
+    XCTAssertTrue(jobs.allSatisfy { $0.status == .blocked })
+    XCTAssertTrue(transport.requests.isEmpty)
+  }
+
+  func testFolderResolutionFailureFailsAllJobsWithoutUploads() async {
+    let transport = ScriptedTransport(responses: [
+      json(#"{"error": "unauthorized"}"#, status: 401)
+    ])
+    let coordinator = makeCoordinator(transport: transport)
+    let jobs = await coordinator.syncSession(
+      sessionID: sessionID,
+      manifestJSON: Data("{}".utf8),
+      manifestArtifactID: manifestArtifactID,
+      artifacts: oneArtifact,
+      policy: allowedPolicy,
+      sharingApproved: true
+    )
+    XCTAssertEqual(jobs.map(\.status), [.failed, .failed])
+    XCTAssertTrue(jobs.allSatisfy { $0.attempts == 0 && $0.nextRetryAt != nil })
+    XCTAssertEqual(transport.requests.count, 1)
+  }
+
+  func testDuplicateRootFoldersAdoptFirst() async {
+    let transport = ScriptedTransport(responses: [
+      json(#"{"files": [{"id": "root-1"}, {"id": "root-2"}]}"#),
+      json(#"{"files": [{"id": "sess-1"}]}"#),
+      json(#"{"files": []}"#),
+      HTTPResponse(statusCode: 200, headers: ["Location": "https://upload.example/a"]),
+      json(#"{"id": "file-a"}"#),
+      json(#"{"files": []}"#),
+      HTTPResponse(statusCode: 200, headers: ["Location": "https://upload.example/m"]),
+      json(#"{"id": "file-m"}"#),
+    ])
+    let coordinator = makeCoordinator(transport: transport)
+    let jobs = await coordinator.syncSession(
+      sessionID: sessionID,
+      manifestJSON: Data("{}".utf8),
+      manifestArtifactID: manifestArtifactID,
+      artifacts: oneArtifact,
+      policy: allowedPolicy,
+      sharingApproved: true
+    )
+    XCTAssertEqual(jobs.map(\.status), [.succeeded, .succeeded])
+    // セッションフォルダ検索のクエリは採用した root-1 を親にしている
+    XCTAssertTrue(transport.requests[1].url.contains("root-1"))
+  }
+
+  func testRootFolderQueryIsScopedToRoot() async throws {
+    let transport = ScriptedTransport(responses: [
+      json(#"{"files": [{"id": "root-1"}]}"#)
+    ])
+    let client = DriveUploadClient(transport: transport, sleep: { _ in })
+    let resolver = DriveFolderResolver(client: client)
+    let id = try await resolver.findFolder(name: "WearableLifeLog", parentID: nil)
+    XCTAssertEqual(id, "root-1")
+    let url = try XCTUnwrap(URL(string: transport.requests[0].url))
+    let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+      .queryItems?.first { $0.name == "q" }?.value ?? ""
+    XCTAssertTrue(query.contains("'root' in parents"))
+  }
+
+  func testResyncDedupesViaFindFile() async {
+    let transport = ScriptedTransport(responses: [
+      json(#"{"files": [{"id": "root-1"}]}"#),
+      json(#"{"files": [{"id": "sess-1"}]}"#),
+      json(#"{"files": [{"id": "file-a"}]}"#),
+      json(#"{"files": [{"id": "file-m"}]}"#),
+    ])
+    let coordinator = makeCoordinator(transport: transport)
+    let jobs = await coordinator.syncSession(
+      sessionID: sessionID,
+      manifestJSON: Data("{}".utf8),
+      manifestArtifactID: manifestArtifactID,
+      artifacts: oneArtifact,
+      policy: allowedPolicy,
+      sharingApproved: true
+    )
+    XCTAssertEqual(jobs.map(\.remoteID), ["file-a", "file-m"])
+    // findFile で既存が見つかったため、initiate / PUT は走っていない
+    XCTAssertEqual(transport.requests.count, 4)
   }
 }
