@@ -1,7 +1,7 @@
 // swift-tools-version: 5.9
 import PackageDescription
 
-// Wearable LifeLog のビルド可能な中核（ドメイン・ユースケース）。
+// Wearable LifeLog のビルド可能な中核（ドメイン・ユースケース・基盤）。
 // iOS アプリ本体は Xcode プロジェクト側でこのパッケージを参照する（ADR-006）。
 let package = Package(
   name: "WearableLifeLogCore",
@@ -12,7 +12,7 @@ let package = Package(
   products: [
     .library(
       name: "WearableLifeLogCore",
-      targets: ["LifeLogDomain", "LifeLogUseCases"]
+      targets: ["LifeLogDomain", "LifeLogUseCases", "LifeLogInfrastructure"]
     )
   ],
   targets: [
@@ -25,6 +25,11 @@ let package = Package(
       dependencies: ["LifeLogDomain"],
       path: "Sources/LifeLogUseCases"
     ),
+    .target(
+      name: "LifeLogInfrastructure",
+      dependencies: ["LifeLogDomain"],
+      path: "Sources/LifeLogInfrastructure"
+    ),
     .testTarget(
       name: "LifeLogDomainTests",
       dependencies: ["LifeLogDomain"],
@@ -32,8 +37,13 @@ let package = Package(
     ),
     .testTarget(
       name: "LifeLogUseCasesTests",
-      dependencies: ["LifeLogUseCases"],
+      dependencies: ["LifeLogDomain", "LifeLogUseCases"],
       path: "Tests/LifeLogUseCasesTests"
+    ),
+    .testTarget(
+      name: "LifeLogInfrastructureTests",
+      dependencies: ["LifeLogDomain", "LifeLogInfrastructure"],
+      path: "Tests/LifeLogInfrastructureTests"
     ),
   ]
 )

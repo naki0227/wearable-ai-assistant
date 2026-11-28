@@ -1,0 +1,72 @@
+import Foundation
+import LifeLogDomain
+
+/// セッション永続化の境界。本番は SwiftData 等へ差し替え可能にし、
+/// テストと先行実装では InMemory / File の実装を使う。
+public protocol SessionStoring {
+  func save(_ record: SessionRecord) throws
+  func loadAll() throws -> [SessionRecord]
+}
+
+/// テスト・Fake 用のインメモリ実装（production の永続化とは分離する）。
+public final class InMemorySessionStore: SessionStoring {
+  private var records: [UUID: SessionRecord] = [:]
+
+  public init() {}
+
+  public func save(_ record: SessionRecord) throws {
+    records[record.session.id] = record
+  }
+
+  public func loadAll() throws -> [SessionRecord] {
+    records.values.sorted { $0.session.startedAtUTC < $1.session.startedAtUTC }
+  }
+}
+
+/// JSON ファイル実装。書き込みは atomic に行い、中途半端なファイルを
+/// 正常なレコードとして読まない（壊れたファイルは読み飛ばす）。
+public final class FileSessionStore: SessionStoring {
+  private let directory: URL
+  private let encoder: JSONEncoder
+  private let decoder: JSONDecoder
+
+  public init(directory: URL) {
+    self.directory = directory
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    encoder.outputFormatting = [.sortedKeys]
+    self.encoder = encoder
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    self.decoder = decoder
+  }
+
+  public func save(_ record: SessionRecord) throws {
+    try FileManager.default.createDirectory(
+      at: directory,
+      withIntermediateDirectories: true
+    )
+    let data = try encoder.encode(record)
+    let file = directory.appendingPathComponent("\(record.session.id).json")
+    try data.write(to: file, options: [.atomic])
+  }
+
+  public func loadAll() throws -> [SessionRecord] {
+    guard FileManager.default.fileExists(atPath: directory.path) else {
+      return []
+    }
+    let files = try FileManager.default.contentsOfDirectory(
+      at: directory,
+      includingPropertiesForKeys: nil
+    )
+    var records: [SessionRecord] = []
+    for file in files where file.pathExtension == "json" {
+      if let data = try? Data(contentsOf: file),
+        let record = try? decoder.decode(SessionRecord.self, from: data)
+      {
+        records.append(record)
+      }
+    }
+    return records.sorted { $0.session.startedAtUTC < $1.session.startedAtUTC }
+  }
+}
