@@ -30,9 +30,11 @@
 
 ## 人が行う設定（未実施）
 
-- [未着手] Apple Developer 署名 / Bundle ID の確定
+- [完了] Apple Developer 署名 / Bundle ID の確定（2026-12-22。Bundle ID com.enludus.wearablelifelog、Team ID は StudyReel と同じチームを project.yml に設定）
 - [未着手] Google Cloud OAuth クライアント作成・Drive API 有効化
-- [未着手] Meta Wearables Developer Center でのプロジェクト登録
+- [完了] Meta Wearables Developer Center でのプロジェクト登録（2026-12-22。組織 Enludus、プロジェクト wearable_ai_assistant、MetaAppID/ClientToken 発行、Camera stream 有効化。アプリ側設定は docs/meta-developer-setup.md）
+- [未着手] enludus.com への apple-app-site-association 配置（内容は docs/deploy/ に用意済み、デプロイ未実施）
+- [未着手] Config/Secrets.xcconfig への MetaAppID/ClientToken 注入（本番 attestation を試すとき。Developer Mode では不要）
 - [未着手] CI の swift-format lint 必須化（整形ベースライン確定後）と actions/checkout の SHA ピン（レビュー指摘 #11、2026-11-28）
 - [完了] 処理の中での長い待ちをやめる: 合計 10 秒を超える再試行は retryScheduled を保存して抜け、`DueJobRunner` が期限後に同じジョブとして再開する
   - [完了] アプリ側から `DueJobRunner` を呼ぶ配線（起動時・前面復帰時・BGProcessingTask）と、区間入力の読み込み（FileProcessingJobStore でジョブと文字起こしを永続化し、SegmentInputLoader が区間ファイルを読み直す。BGProcessingTask は登録コードまでで、Info.plist の識別子登録は署名設定時に有効化）

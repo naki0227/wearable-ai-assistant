@@ -1,0 +1,15 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["X97ZJZ42VZ.com.enludus.wearablelifelog"],
+        "components": [
+          {
+            "/": "/wearablelifelog/*",
+            "comment": "Meta Wearables DAT Universal link callback"
+          }
+        ]
+      }
+    ]
+  }
+}

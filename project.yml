@@ -1,6 +1,7 @@
 # XcodeGen のプロジェクト定義。WearableLifeLog.xcodeproj は生成物であり、
 # リポジトリには含めない（.gitignore 済み）。生成とアプリのビルド確認は CI で行う。
 # ローカルでは `xcodegen generate` で同じプロジェクトが再現できる。
+# Info.plist / .entitlements もここから生成する（生成ファイルは .gitignore 済み）。
 name: WearableLifeLog
 options:
   deploymentTarget:
@@ -17,16 +18,72 @@ targets:
     dependencies:
       - package: WearableLifeLogCore
         product: WearableLifeLogCore
+    # MetaAppID / ClientToken の既定値と、gitignore 済み Secrets.xcconfig の
+    # 任意読み込みは Config/Base.xcconfig 側で行う（docs/meta-developer-setup.md）。
+    configFiles:
+      Debug: Config/Base.xcconfig
+      Release: Config/Base.xcconfig
+    info:
+      path: App/Info.plist
+      properties:
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSMicrophoneUsageDescription: "記録のためにマイクを使用します。録音は端末内に保存され、外部送信は初期設定では無効です。"
+        NSCameraUsageDescription: "記録のためにカメラを使用します。映像は端末内に保存され、外部送信は初期設定では無効です。"
+        # Meta AI アプリからのコールバック用 URL スキーム。
+        # MWDAT > AppLinkURLScheme と一致させる（公式 getting-started 準拠）。
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
+            CFBundleURLSchemes:
+              - wearablelifelog
+        # Meta Wearables DAT 設定。MetaAppID / ClientToken はビルド設定変数で
+        # 注入し、値はリポジトリに置かない。Developer Mode では MetaAppID が
+        # 空・0・未展開プレースホルダのいずれでも SDK が attestation を
+        # スキップする（公式 getting-started）。Analytics OptOut は
+        # 解析とクラッシュ報告の両方を無効化する。
+        MWDAT:
+          AppLinkURLScheme: wearablelifelog://
+          MetaAppID: $(META_APP_ID)
+          ClientToken: $(CLIENT_TOKEN)
+          TeamID: $(DEVELOPMENT_TEAM)
+          Analytics:
+            OptOut: true
+        UIBackgroundModes:
+          - processing
+          - bluetooth-central
+          - bluetooth-peripheral
+          - audio
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.enludus.wearablelifelog.processing
+        NSBluetoothAlwaysUsageDescription: "Meta AI グラスに接続するために Bluetooth を使用します。"
+        NSLocalNetworkUsageDescription: "グラスがホストする Wi-Fi ネットワークを見つけて接続し、カメラストリームを受け取るために使用します。"
+        NSBonjourServices:
+          - _bonjour._tcp
+    entitlements:
+      path: App/WearableLifeLog.entitlements
+      properties:
+        # Developer Center に登録した Universal link
+        # https://enludus.com/wearablelifelog/callback 用。
+        # 有効化には enludus.com への apple-app-site-association 配置が必要
+        # （docs/meta-developer-setup.md）。
+        com.apple.developer.associated-domains:
+          - applinks:enludus.com
+        # グラスがホストする Wi-Fi への参加（カメラストリーム）と
+        # Wi-Fi 情報アクセス。公式 CameraAccess サンプル準拠。
+        com.apple.developer.networking.HotspotConfiguration: true
+        com.apple.developer.networking.wifi-info: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.enludus.wearablelifelog
+        DEVELOPMENT_TEAM: X97ZJZ42VZ
+        CODE_SIGN_STYLE: Automatic
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
-        INFOPLIST_KEY_UILaunchStoryboardName: ""
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: "記録のためにマイクを使用します。録音は端末内に保存され、外部送信は初期設定では無効です。"
-        INFOPLIST_KEY_NSCameraUsageDescription: "記録のためにカメラを使用します。映像は端末内に保存され、外部送信は初期設定では無効です。"
-        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         CURRENT_PROJECT_VERSION: "1"
         MARKETING_VERSION: "0.1.0"

@@ -1,0 +1,11 @@
+// Meta Wearables DAT の認証情報の既定値。
+// Developer Mode では MetaAppID が空・0・未展開プレースホルダのいずれでも
+// SDK が attestation をスキップするため、値が無くてもビルド・開発はできる。
+// 本番値（Developer Center の Configuration 画面の MetaAppID / ClientToken）は
+// Config/Secrets.xcconfig（gitignore 済み）に書く。手順は
+// docs/meta-developer-setup.md を参照。ClientToken をコミットしないこと。
+META_APP_ID = 0
+CLIENT_TOKEN =
+
+// 任意ファイル。存在すれば上の既定値を上書きする。
+#include? "Secrets.xcconfig"
