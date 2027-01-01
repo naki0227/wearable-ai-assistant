@@ -34,7 +34,8 @@ jobs:
   app-build:
     # XcodeGen でプロジェクトを生成し、アプリターゲットがシミュレータ向けに
     # ビルドできることを確認する。署名は無効化し、実機配布は対象外。
-    runs-on: macos-15
+    # アプリが Meta DAT SDK（Xcode 26 系必須）をリンクするため macos-26。
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
