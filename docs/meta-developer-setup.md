@@ -63,7 +63,7 @@ xcodegen generate
 既定値を上書きする。リリースチャネル配布（本番 attestation）では
 MetaAppID / ClientToken / TeamID の3点が揃っている必要がある。
 
-## apple-app-site-association の配置（未実施）
+## apple-app-site-association の配置（PR 作成済み・デプロイ待ち）
 
 Universal link を有効化するには、enludus.com に AASA ファイルを置く。
 用意済みの内容は
@@ -79,14 +79,14 @@ Universal link を有効化するには、enludus.com に AASA ファイルを�
 3. 実機にアプリを入れ直し、Universal link がアプリで開くか確認する
    （iOS はインストール時に AASA を取得する）。
 
-実際のデプロイは enludus.com の配信基盤側の作業として別途行う。
+配置は company-web（enludus.com、Vercel 配信）の `public/.well-known/apple-app-site-association` + `vercel.json` の Content-Type ヘッダとして PR #53 を作成済み（2027-01-02）。マージ後にデプロイされ、上記手順2で確認する。
 
 ## 残作業
 
-- [ ] enludus.com への AASA 配置（上記）
+- [ ] enludus.com への AASA 配置（company-web PR #53 のマージとデプロイ確認）
 - [ ] `Config/Secrets.xcconfig` への値注入（本番 attestation を試すとき）
 - [ ] Meta AI アプリの Developer Mode 有効化と実機検証（PR 09、
       `docs/hardware-validation.md`）
-- [ ] コールバック URL の受け取り配線（`onOpenURL` /
-      `onContinueUserActivity` から SDK の `handleUrl` へ）。
-      現在の App には未配線で、実アダプタ接続時に実装する
+- [x] コールバック URL の受け取り配線（App の `onOpenURL` /
+      `onContinueUserActivity` → `MetaDATCallbackHandler` → SDK の
+      `handleUrl`。実機での登録完了は未検証）
