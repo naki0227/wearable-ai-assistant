@@ -9,6 +9,11 @@ options:
 packages:
   WearableLifeLogCore:
     path: .
+  # Meta DAT 実アダプタ（SDK 1.1.0 固定）。コールバック受け取り配線のため
+  # アプリターゲットからリンクする。SDK は Xcode 26 系を要求するため
+  # app-build CI も macos-26 で回す。
+  MetaDATAdapter:
+    path: Adapters/MetaDAT
 targets:
   WearableLifeLog:
     type: application
@@ -18,6 +23,8 @@ targets:
     dependencies:
       - package: WearableLifeLogCore
         product: WearableLifeLogCore
+      - package: MetaDATAdapter
+        product: MetaDATAdapter
     # MetaAppID / ClientToken の既定値と、gitignore 済み Secrets.xcconfig の
     # 任意読み込みは Config/Base.xcconfig 側で行う（docs/meta-developer-setup.md）。
     configFiles:
