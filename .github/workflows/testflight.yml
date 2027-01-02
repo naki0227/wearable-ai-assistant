@@ -5,7 +5,9 @@ name: TestFlight
 #   ASC_KEY_ID      App Store Connect API キーの Key ID
 #   ASC_ISSUER_ID   同じ画面の Issuer ID
 #   ASC_KEY_P8      ダウンロードした AuthKey_XXXX.p8 の中身（そのままでも base64 でもよい）
-# キーは「Admin」権限で作る（署名用の証明書とプロファイルを自動で作るため）
+# キーは「Admin」権限で作る（クラウド署名で既存の配布証明書を再利用するため）。
+# アーカイブは未署名で作り、export 時のクラウド署名で既存証明書を使う。
+# 毎回 Development 証明書を作らない（証明書は使い回す）。
 # MetaAppID / ClientToken は Developer Mode では不要（attestation がスキップされる）ため注入しない。
 on:
   workflow_dispatch:
@@ -86,6 +88,7 @@ jobs:
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             CURRENT_PROJECT_VERSION=${{ steps.build.outputs.number }} \
+            CODE_SIGNING_ALLOWED=NO \
             archive 2>&1 | tee archive.log | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
           grep -q "ARCHIVE SUCCEEDED" archive.log
 
@@ -129,19 +132,6 @@ jobs:
             archive.log
             export.log
           if-no-files-found: ignore
-
-      # 使い捨て Mac で作られた Development 証明書を残すと上限に当たるため消す
-      # （StudyReel の tools/appstore/certs.py をそのまま持ってきたもの）
-      - name: Remove the certificate made for this run
-        if: always()
-        env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-        run: |
-          { pip3 install -q --break-system-packages "pyjwt[crypto]==2.15.1" "requests==2.34.2" \
-            && python3 tools/appstore/certs.py revoke --started "${{ steps.build.outputs.started }}" --window 20; } \
-            || echo "::warning::証明書の後片付けに失敗しました"
 
       - name: Remove key
         if: always()
