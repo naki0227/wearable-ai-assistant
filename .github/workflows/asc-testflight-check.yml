@@ -1,0 +1,99 @@
+name: ASC TestFlight Check
+
+# App Store Connect API で TestFlight の状態を確認し、内部グループへの
+# ビルド配布漏れがあれば直す。Secrets は testflight.yml と共通。
+on:
+  workflow_dispatch:
+    inputs:
+      fix:
+        description: "配布漏れを直す (true/false)"
+        required: false
+        default: "true"
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check and fix TestFlight distribution
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          FIX: ${{ inputs.fix }}
+        run: |
+          pip install -q "pyjwt==2.10.1" "cryptography==44.0.0" "requests==2.32.3"
+          python3 - <<'PY'
+          import os, time, json, base64
+          import jwt, requests
+
+          key = os.environ["ASC_KEY_P8"]
+          if "BEGIN PRIVATE KEY" not in key:
+              key = base64.b64decode(key).decode()
+          now = int(time.time())
+          token = jwt.encode(
+              {"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 1200,
+               "aud": "appstoreconnect-v1"},
+              key, algorithm="ES256",
+              headers={"kid": os.environ["ASC_KEY_ID"], "typ": "JWT"})
+          H = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+          B = "https://api.appstoreconnect.apple.com/v1"
+
+          def get(path, **params):
+              r = requests.get(B + path, headers=H, params=params, timeout=30)
+              print(path, r.status_code)
+              if not r.ok:
+                  print(r.text[:1000]); r.raise_for_status()
+              return r.json()
+
+          apps = get("/apps", **{"filter[bundleId]": "com.enludus.wearablelifelog"})["data"]
+          print("apps:", [(a["id"], a["attributes"]["name"], a["attributes"]["bundleId"]) for a in apps])
+          if not apps:
+              all_apps = get("/apps", limit=50)["data"]
+              print("all apps:", [(a["attributes"]["name"], a["attributes"]["bundleId"]) for a in all_apps])
+              raise SystemExit("app record not found for bundleId")
+          app = apps[0]; app_id = app["id"]
+
+          builds = get(f"/apps/{app_id}/builds", limit=20,
+                       sort="-uploadedDate",
+                       **{"fields[builds]": "version,processingState,uploadedDate,expired,usesNonExemptEncryption"})["data"]
+          for b in builds:
+              a = b["attributes"]
+              print("build", b["id"], "version", a.get("version"),
+                    "state", a.get("processingState"), "uploaded", a.get("uploadedDate"),
+                    "expired", a.get("expired"), "nonExemptEncryption", a.get("usesNonExemptEncryption"))
+
+          groups = get(f"/apps/{app_id}/betaGroups", limit=20)["data"]
+          for g in groups:
+              ga = g["attributes"]
+              print("group", g["id"], ga.get("name"), "internal", ga.get("isInternalGroup"),
+                    "hasAccessToAllBuilds", ga.get("hasAccessToAllBuilds"))
+              gb = get(f"/betaGroups/{g['id']}/builds", limit=20)["data"]
+              print("  group builds:", [x["id"] for x in gb])
+              gt = get(f"/betaGroups/{g['id']}/betaTesters", limit=50)["data"]
+              print("  group testers count:", len(gt), [t["attributes"].get("inviteType") for t in gt])
+
+          if os.environ.get("FIX") != "true" or not builds:
+              raise SystemExit(0)
+          latest = builds[0]
+          if latest["attributes"].get("processingState") != "VALID" or latest["attributes"].get("expired"):
+              print("latest build not VALID, skip fix")
+              raise SystemExit(0)
+          if latest["attributes"].get("usesNonExemptEncryption") is None:
+              r = requests.patch(B + f"/builds/{latest['id']}", headers=H, timeout=30, json={
+                  "data": {"type": "builds", "id": latest["id"],
+                           "attributes": {"usesNonExemptEncryption": False}}})
+              print("set export compliance", r.status_code, r.text[:500]); r.raise_for_status()
+          for g in groups:
+              if not g["attributes"].get("isInternalGroup"):
+                  continue
+              if g["attributes"].get("hasAccessToAllBuilds"):
+                  print("group has access to all builds:", g["attributes"].get("name"))
+                  continue
+              r = requests.post(B + f"/betaGroups/{g['id']}/relationships/builds",
+                                headers=H, timeout=30,
+                                json={"data": [{"type": "builds", "id": latest["id"]}]})
+              print("assign build to group", g["attributes"].get("name"), r.status_code, r.text[:500]); r.raise_for_status()
+          PY
