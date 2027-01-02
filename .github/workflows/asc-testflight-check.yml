@@ -56,8 +56,8 @@ jobs:
               raise SystemExit("app record not found for bundleId")
           app = apps[0]; app_id = app["id"]
 
-          builds = get(f"/apps/{app_id}/builds", limit=20,
-                       sort="-uploadedDate",
+          builds = get("/builds", limit=20, sort="-uploadedDate",
+                       **{"filter[app]": app_id},
                        **{"fields[builds]": "version,processingState,uploadedDate,expired,usesNonExemptEncryption"})["data"]
           for b in builds:
               a = b["attributes"]
