@@ -41,6 +41,9 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSSpeechRecognitionUsageDescription: "録音した音声を文字起こしするために音声認識を使用します。文字起こしは端末内で行われます。"
         NSMicrophoneUsageDescription: "記録のためにマイクを使用します。録音は端末内に保存され、外部送信は初期設定では無効です。"
         NSCameraUsageDescription: "記録のためにカメラを使用します。映像は端末内に保存され、外部送信は初期設定では無効です。"
         # Meta AI アプリからのコールバック用 URL スキーム。
