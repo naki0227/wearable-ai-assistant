@@ -10,6 +10,8 @@ on:
         required: false
         default: "true"
 
+permissions: {}
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -22,7 +24,7 @@ jobs:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           FIX: ${{ inputs.fix }}
         run: |
-          pip install -q pyjwt cryptography requests
+          pip install -q "pyjwt==2.10.1" "cryptography==44.0.0" "requests==2.32.3"
           python3 - <<'PY'
           import os, time, json, base64
           import jwt, requests
@@ -71,19 +73,19 @@ jobs:
               gb = get(f"/betaGroups/{g['id']}/builds", limit=20)["data"]
               print("  group builds:", [x["id"] for x in gb])
               gt = get(f"/betaGroups/{g['id']}/betaTesters", limit=50)["data"]
-              print("  group testers:", [(t["attributes"].get("email"), t["attributes"].get("inviteType")) for t in gt])
+              print("  group testers count:", len(gt), [t["attributes"].get("inviteType") for t in gt])
 
           if os.environ.get("FIX") != "true" or not builds:
               raise SystemExit(0)
           latest = builds[0]
-          if latest["attributes"].get("processingState") != "VALID":
+          if latest["attributes"].get("processingState") != "VALID" or latest["attributes"].get("expired"):
               print("latest build not VALID, skip fix")
               raise SystemExit(0)
           if latest["attributes"].get("usesNonExemptEncryption") is None:
               r = requests.patch(B + f"/builds/{latest['id']}", headers=H, timeout=30, json={
                   "data": {"type": "builds", "id": latest["id"],
                            "attributes": {"usesNonExemptEncryption": False}}})
-              print("set export compliance", r.status_code, r.text[:500])
+              print("set export compliance", r.status_code, r.text[:500]); r.raise_for_status()
           for g in groups:
               if not g["attributes"].get("isInternalGroup"):
                   continue
@@ -93,5 +95,5 @@ jobs:
               r = requests.post(B + f"/betaGroups/{g['id']}/relationships/builds",
                                 headers=H, timeout=30,
                                 json={"data": [{"type": "builds", "id": latest["id"]}]})
-              print("assign build to group", g["attributes"].get("name"), r.status_code, r.text[:500])
+              print("assign build to group", g["attributes"].get("name"), r.status_code, r.text[:500]); r.raise_for_status()
           PY
