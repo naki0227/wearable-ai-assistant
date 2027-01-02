@@ -65,6 +65,15 @@ jobs:
                     "state", a.get("processingState"), "uploaded", a.get("uploadedDate"),
                     "expired", a.get("expired"), "nonExemptEncryption", a.get("usesNonExemptEncryption"))
 
+          try:
+              uploads = get(f"/apps/{app_id}/buildUploads", limit=20)["data"]
+              for u in uploads:
+                  ua = u["attributes"]
+                  print("upload", u["id"], ua.get("cfBundleShortVersionString"),
+                        ua.get("cfBundleVersion"), ua.get("state"),
+                        ua.get("createdDate"), ua.get("uploadedDate"))
+          except Exception as e:
+              print("buildUploads query failed:", e)
           groups = get(f"/apps/{app_id}/betaGroups", limit=20)["data"]
           for g in groups:
               ga = g["attributes"]
